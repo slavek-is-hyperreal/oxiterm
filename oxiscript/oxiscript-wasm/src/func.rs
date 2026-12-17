@@ -797,20 +797,20 @@ impl<'c, 'a> FnGen<'c, 'a> {
                 self.b.load(Mem::I32, layout::ARR_OFF_LEN);
                 self.set(res[0]);
             }
-            Op::ArrayGet { arr, idx } => {
+            Op::ArrayGet { arr, idx } | Op::ArrayGetNb { arr, idx } => {
                 let Ty::Array(e) = self.ty(*arr) else {
                     return self.err("array.get on a non-array");
                 };
-                self.elem_addr(*arr, *idx, e);
+                self.elem_addr(*arr, *idx, e, matches!(&i.op, Op::ArrayGet { .. }));
                 self.b.load(mem_of(e), 0);
                 self.set(res[0]);
             }
-            Op::ArraySet { arr, idx, val } => {
+            Op::ArraySet { arr, idx, val } | Op::ArraySetNb { arr, idx, val } => {
                 let Ty::Array(e) = self.ty(*arr) else {
                     return self.err("array.set on a non-array");
                 };
                 let ta = self.temp32(1);
-                self.elem_addr(*arr, *idx, e);
+                self.elem_addr(*arr, *idx, e, matches!(&i.op, Op::ArraySet { .. }));
                 self.b.set(ta);
                 let old = if e.is_managed() {
                     let t = self.temp32(0);
@@ -912,12 +912,14 @@ impl<'c, 'a> FnGen<'c, 'a> {
                 self.call_rt("oxi_str_slice");
                 self.set(res[0]);
             }
-            Op::StrByte { s, idx } => {
-                self.get(*idx);
-                self.get(*s);
-                self.b.load(Mem::I32, layout::STR_OFF_LEN);
-                self.b.s().i32_ge_u();
-                self.trap_if(TrapKind::Bounds);
+            Op::StrByte { s, idx } | Op::StrByteNb { s, idx } => {
+                if matches!(&i.op, Op::StrByte { .. }) {
+                    self.get(*idx);
+                    self.get(*s);
+                    self.b.load(Mem::I32, layout::STR_OFF_LEN);
+                    self.b.s().i32_ge_u();
+                    self.trap_if(TrapKind::Bounds);
+                }
                 self.get(*s);
                 self.get(*idx);
                 self.b.s().i32_add();
@@ -1009,6 +1011,16 @@ impl<'c, 'a> FnGen<'c, 'a> {
                         Fact::NonNull => {
                             self.get(*val);
                             self.b.s().i32_eqz();
+                            self.trap_if(TrapKind::Assert);
+                            continue;
+                        }
+                        Fact::InBounds(a) => {
+                            // `0 <= x < len(a)` as one unsigned compare, like the bounds test itself
+                            self.get(*val);
+                            self.get(*a);
+                            let off = if matches!(self.ty(*a), Ty::Str) { layout::STR_OFF_LEN } else { layout::ARR_OFF_LEN };
+                            self.b.load(Mem::I32, off);
+                            self.b.s().i32_ge_u();
                             self.trap_if(TrapKind::Assert);
                             continue;
                         }
@@ -1177,12 +1189,14 @@ impl<'c, 'a> FnGen<'c, 'a> {
     }
 
     /// Push the address of `arr[idx]` after a bounds check.
-    fn elem_addr(&mut self, arr: ValueId, idx: ValueId, e: &Ty) {
-        self.get(idx);
-        self.get(arr);
-        self.b.load(Mem::I32, layout::ARR_OFF_LEN);
-        self.b.s().i32_ge_u();
-        self.trap_if(TrapKind::Bounds);
+    fn elem_addr(&mut self, arr: ValueId, idx: ValueId, e: &Ty, checked: bool) {
+        if checked {
+            self.get(idx);
+            self.get(arr);
+            self.b.load(Mem::I32, layout::ARR_OFF_LEN);
+            self.b.s().i32_ge_u();
+            self.trap_if(TrapKind::Bounds);
+        }
         self.get(arr);
         self.b.load(Mem::I32, layout::ARR_OFF_DATA);
         self.get(idx);

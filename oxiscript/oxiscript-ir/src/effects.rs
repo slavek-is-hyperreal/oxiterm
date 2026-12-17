@@ -254,11 +254,14 @@ pub fn op_variant_index(op: &Op) -> usize {
         Op::Refine { .. } => 46,
         Op::AssertFact { .. } => 47,
         Op::CapNone => 48,
+        Op::ArrayGetNb { .. } => 49,
+        Op::ArraySetNb { .. } => 50,
+        Op::StrByteNb { .. } => 51,
     }
 }
 
 /// Number of `Op` variants (`op_variant_index` is dense over `0..OP_VARIANTS`).
-pub const OP_VARIANTS: usize = 49;
+pub const OP_VARIANTS: usize = 52;
 
 /// The effect table: what `op` (an instruction of `f`) may do. Every variant has an arm; there is no wildcard.
 pub fn op_effects<'a>(ctx: &EffectCtx<'a>, f: &'a Func, op: &'a Op) -> EffectInfo<'a> {
@@ -327,11 +330,11 @@ pub fn op_effects<'a>(ctx: &EffectCtx<'a>, f: &'a Func, op: &'a Op) -> EffectInf
             e.reads = node_of(tg, f.ty(*obj));
             e.dangerous = TypeSet::All;
         }
-        Op::ArrayGet { arr, .. } => {
+        Op::ArrayGet { arr, .. } | Op::ArrayGetNb { arr, .. } => {
             e.effects |= Effects::READ_HEAP;
             e.reads = node_of(tg, f.ty(*arr));
         }
-        Op::ArraySet { arr, val, .. } => {
+        Op::ArraySet { arr, val, .. } | Op::ArraySetNb { arr, val, .. } => {
             e.effects |= Effects::WRITE_HEAP;
             e.writes = node_of(tg, f.ty(*arr));
             if managed(f, *val) {
@@ -362,7 +365,7 @@ pub fn op_effects<'a>(ctx: &EffectCtx<'a>, f: &'a Func, op: &'a Op) -> EffectInf
                 }
             }
         }
-        Op::StrByte { s, .. } => {
+        Op::StrByte { s, .. } | Op::StrByteNb { s, .. } => {
             e.effects |= Effects::READ_HEAP;
             e.reads = node_of(tg, f.ty(*s));
         }

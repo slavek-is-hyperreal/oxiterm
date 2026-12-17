@@ -305,6 +305,9 @@ fn samples() -> Vec<Op> {
         Op::Refine { val: v(1), facts: FactSet::default() },
         Op::AssertFact { val: v(1), facts: FactSet::default() },
         Op::CapNone,
+        Op::ArrayGetNb { arr: v(2), idx: v(1) },
+        Op::ArraySetNb { arr: v(2), idx: v(1), val: v(0) },
+        Op::StrByteNb { s: v(3), idx: v(1) },
     ]
 }
 

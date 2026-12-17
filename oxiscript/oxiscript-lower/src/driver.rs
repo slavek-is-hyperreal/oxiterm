@@ -66,7 +66,7 @@ pub struct Options {
     /// Fact producers of stage 8.IR2 S5 (`oxiscript_ir::facts`), run after the reference-count optimiser at
     /// `opt_level >= 1`; `None` = none (the reference of the differential harness). The default is
     /// [`FactOptions::PRODUCTION`](ir::facts::FactOptions::PRODUCTION), or what the environment variable `OXI_FACTS`
-    /// says: `0` = none, `check` = [`FactOptions::CHECK`](ir::facts::FactOptions::CHECK) (every fact kind, each
+    /// says: `0` = none, `nonnull` = the facts of slice S5 only, `check` = [`FactOptions::CHECK`](ir::facts::FactOptions::CHECK) (every fact kind, each
     /// followed by a run-time `assert.fact`, module attribute `#check_facts`).
     pub facts: Option<ir::facts::FactOptions>,
     /// Names from `oxi.toml` `[isolates]` (exported functions of the entry module that are isolate entries).
@@ -171,6 +171,7 @@ pub fn default_facts() -> Option<ir::facts::FactOptions> {
     match std::env::var("OXI_FACTS").as_deref() {
         Ok("0") => None,
         Ok("check") => Some(ir::facts::FactOptions::CHECK),
+        Ok("nonnull") => Some(ir::facts::FactOptions::NONNULL_ONLY),
         _ => Some(ir::facts::FactOptions::PRODUCTION),
     }
 }

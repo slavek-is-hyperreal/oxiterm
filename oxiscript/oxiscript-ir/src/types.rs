@@ -899,6 +899,14 @@ pub enum Op {
     },
     /// The invalid capability handle 0 of the interface named by the result type `cap I` (spec 8.IR2 3.5).
     CapNone,
+    /// `array.get` without the bounds test (slice S7, F-7): made only by the Wasm backend's fact erasure, from an
+    /// access whose index carries a verified `inbounds` fact for the same array. It has no text form and the verifier
+    /// rejects it, so a module cannot ask for an unchecked access.
+    ArrayGetNb { arr: ValueId, idx: ValueId },
+    /// `array.set` without the bounds test (see [`Op::ArrayGetNb`]).
+    ArraySetNb { arr: ValueId, idx: ValueId, val: ValueId },
+    /// `str.byte` without the bounds test (see [`Op::ArrayGetNb`]).
+    StrByteNb { s: ValueId, idx: ValueId },
 }
 
 impl Op {
@@ -970,7 +978,7 @@ impl Op {
             }
             Op::StrConcat { a, b } | Op::StrEq { a, b } | Op::StrCmp { a, b } => vec![a, b],
             Op::StrSlice { s, lo, hi } => vec![s, lo, hi],
-            Op::StrByte { s, idx } => vec![s, idx],
+            Op::StrByte { s, idx } | Op::StrByteNb { s, idx } => vec![s, idx],
             Op::StrFromF64 { x } | Op::StrFromF32 { x } => vec![x],
             Op::ArrayPop { arr } => vec![arr],
             Op::Bin { a, b, .. } | Op::Cmp { a, b, .. } => vec![a, b],
@@ -983,8 +991,8 @@ impl Op {
             Op::SetField { obj, val, .. } => vec![obj, val],
             Op::ArrayNew { len } => vec![len],
             Op::ArrayLen { arr } => vec![arr],
-            Op::ArrayGet { arr, idx } => vec![arr, idx],
-            Op::ArraySet { arr, idx, val } => vec![arr, idx, val],
+            Op::ArrayGet { arr, idx } | Op::ArrayGetNb { arr, idx } => vec![arr, idx],
+            Op::ArraySet { arr, idx, val } | Op::ArraySetNb { arr, idx, val } => vec![arr, idx, val],
             Op::ArrayPush { arr, val } => vec![arr, val],
             Op::StrLen { s } => vec![s],
             Op::StrFromUtf8 { bytes, len } => vec![bytes, len],
@@ -1036,7 +1044,7 @@ impl Op {
             }
             Op::StrConcat { a, b } | Op::StrEq { a, b } | Op::StrCmp { a, b } => vec![*a, *b],
             Op::StrSlice { s, lo, hi } => vec![*s, *lo, *hi],
-            Op::StrByte { s, idx } => vec![*s, *idx],
+            Op::StrByte { s, idx } | Op::StrByteNb { s, idx } => vec![*s, *idx],
             Op::StrFromF64 { x } | Op::StrFromF32 { x } => vec![*x],
             Op::ArrayPop { arr } => vec![*arr],
             Op::Bin { a, b, .. } | Op::Cmp { a, b, .. } => vec![*a, *b],
@@ -1049,8 +1057,8 @@ impl Op {
             Op::SetField { obj, val, .. } => vec![*obj, *val],
             Op::ArrayNew { len } => vec![*len],
             Op::ArrayLen { arr } => vec![*arr],
-            Op::ArrayGet { arr, idx } => vec![*arr, *idx],
-            Op::ArraySet { arr, idx, val } => vec![*arr, *idx, *val],
+            Op::ArrayGet { arr, idx } | Op::ArrayGetNb { arr, idx } => vec![*arr, *idx],
+            Op::ArraySet { arr, idx, val } | Op::ArraySetNb { arr, idx, val } => vec![*arr, *idx, *val],
             Op::ArrayPush { arr, val } => vec![*arr, *val],
             Op::StrLen { s } => vec![*s],
             Op::StrFromUtf8 { bytes, len } => vec![*bytes, *len],

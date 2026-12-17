@@ -19,7 +19,7 @@
 //! the later ones are dropped and every reference is redirected. Nothing else is merged: closure environments of user
 //! closures get a fresh type per closure and user structs stay what they are (`struct A { x: i32 }` and
 //! `struct B { x: Log }` remain two types, as they are in v1).
-use oxiscript_ir::{Const, Func, Module, Op, Ty, TypeKind, ValueId};
+use oxiscript_ir::{BinOp, Const, Func, Module, Op, Ovf, Ty, TypeKind, ValueId};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -175,33 +175,134 @@ fn uses_facts(m: &Module) -> bool {
     m.funcs.iter().any(|f| f.values.iter().any(|v| matches!(v.ty, Ty::Refined(..))))
 }
 
+/// What the fact erasure removed (slice S7, PG-9): accesses without a bounds test, additions without an overflow test.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ErasureCounts {
+    /// `array.get`, `array.set`, `str.byte` in the module, and how many lost their bounds test.
+    pub gets: usize,
+    pub sets: usize,
+    pub str_bytes: usize,
+    pub gets_unchecked: usize,
+    pub sets_unchecked: usize,
+    pub str_bytes_unchecked: usize,
+    /// Trap-mode integer `add` in the module, and how many lost their overflow test (F-9).
+    pub adds: usize,
+    pub adds_unchecked: usize,
+    /// `unopt` in the module, and how many lost their null test.
+    pub unopts: usize,
+    pub unopts_unchecked: usize,
+}
+
+impl ErasureCounts {
+    pub fn add(&mut self, o: &ErasureCounts) {
+        self.gets += o.gets;
+        self.sets += o.sets;
+        self.str_bytes += o.str_bytes;
+        self.gets_unchecked += o.gets_unchecked;
+        self.sets_unchecked += o.sets_unchecked;
+        self.str_bytes_unchecked += o.str_bytes_unchecked;
+        self.adds += o.adds;
+        self.adds_unchecked += o.adds_unchecked;
+        self.unopts += o.unopts;
+        self.unopts_unchecked += o.unopts_unchecked;
+    }
+    pub fn bounds_total(&self) -> usize {
+        self.gets + self.sets + self.str_bytes
+    }
+    pub fn bounds_removed(&self) -> usize {
+        self.gets_unchecked + self.sets_unchecked + self.str_bytes_unchecked
+    }
+}
+
+/// What the backend would omit for `m`: the erasure run on a copy (the fact report of PG-9; the compile does the same
+/// work inside `erase_caps`).
+pub fn erasure_counts(m: &Module) -> ErasureCounts {
+    let mut c = m.clone();
+    let mut n = ErasureCounts::default();
+    for f in &mut c.funcs {
+        n.add(&erase_facts_func(f));
+    }
+    n
+}
+
 fn erase_facts(m: &mut Module) {
     for f in &mut m.funcs {
         erase_facts_func(f);
     }
 }
 
-fn erase_facts_func(f: &mut Func) {
-    // 1. the null test of an `unopt` whose operand carries `NonNull` (F-7: the fact is read off the operand's type)
-    let Func { values, blocks, .. } = f;
-    for b in blocks.iter_mut() {
-        for i in &mut b.insts {
-            if let Op::Unopt { val } = &i.op {
-                if oxiscript_ir::facts::has_nonnull(&values[val.0 as usize].ty) {
-                    i.op = Op::Opt { val: *val };
+fn erase_facts_func(f: &mut Func) -> ErasureCounts {
+    let mut cnt = ErasureCounts::default();
+    let alias = oxiscript_ir::bounds::refine_map(f);
+    let consts: HashMap<ValueId, i128> = f
+        .blocks
+        .iter()
+        .flat_map(|b| &b.insts)
+        .filter_map(|i| match (&i.op, i.results.first()) {
+            (Op::Const(Const::Int(c)), Some(r)) => Some((*r, *c)),
+            _ => None,
+        })
+        .collect();
+    let konst = |v: ValueId| consts.get(&v).copied();
+    // 1. what the facts on the operands allow, read off the types of the operands at the use (F-7), before any
+    //    `refine` is replaced by its operand: a null test (`NonNull`), a bounds test (`inbounds(a)` of the index for
+    //    the same array, the verifier checked it is current, F-6) and an overflow test (F-9)
+    for bi in 0..f.blocks.len() {
+        for ii in 0..f.blocks[bi].insts.len() {
+            let new = {
+                let (values, op) = (&f.values, &f.blocks[bi].insts[ii].op);
+                let in_bounds = |arr: &ValueId, idx: &ValueId| match &values[idx.0 as usize].ty {
+                    Ty::Refined(_, fs) => fs.0.iter().any(|x| matches!(x, oxiscript_ir::Fact::InBounds(a) if oxiscript_ir::bounds::root(&alias, *a) == oxiscript_ir::bounds::root(&alias, *arr))),
+                    _ => false,
+                };
+                match op {
+                    Op::Unopt { val } => {
+                        cnt.unopts += 1;
+                        if oxiscript_ir::facts::has_nonnull(&values[val.0 as usize].ty) {
+                            cnt.unopts_unchecked += 1;
+                            Some(Op::Opt { val: *val })
+                        } else {
+                            None
+                        }
+                    }
+                    Op::ArrayGet { arr, idx } => {
+                        cnt.gets += 1;
+                        in_bounds(arr, idx).then(|| {
+                            cnt.gets_unchecked += 1;
+                            Op::ArrayGetNb { arr: *arr, idx: *idx }
+                        })
+                    }
+                    Op::ArraySet { arr, idx, val } => {
+                        cnt.sets += 1;
+                        in_bounds(arr, idx).then(|| {
+                            cnt.sets_unchecked += 1;
+                            Op::ArraySetNb { arr: *arr, idx: *idx, val: *val }
+                        })
+                    }
+                    Op::StrByte { s, idx } => {
+                        cnt.str_bytes += 1;
+                        in_bounds(s, idx).then(|| {
+                            cnt.str_bytes_unchecked += 1;
+                            Op::StrByteNb { s: *s, idx: *idx }
+                        })
+                    }
+                    Op::Bin { op: BinOp::Add, ovf: Ovf::Trap, a, b } if values[a.0 as usize].ty.base().is_int() => {
+                        cnt.adds += 1;
+                        oxiscript_ir::bounds::no_overflow_add_ty(&values[a.0 as usize].ty, *b, &konst).then(|| {
+                            cnt.adds_unchecked += 1;
+                            Op::Bin { op: BinOp::Add, ovf: Ovf::Wrap, a: *a, b: *b }
+                        })
+                    }
+                    _ => None,
                 }
+            };
+            if let Some(n) = new {
+                f.blocks[bi].insts[ii].op = n;
             }
         }
     }
+    let Func { values, blocks, .. } = f;
     // 2. a `refine` result is its operand
-    let mut alias: HashMap<ValueId, ValueId> = HashMap::new();
-    for b in blocks.iter() {
-        for i in &b.insts {
-            if let (Op::Refine { val, .. }, Some(r)) = (&i.op, i.results.first()) {
-                alias.insert(*r, *val);
-            }
-        }
-    }
     if !alias.is_empty() {
         let root = |mut v: ValueId| {
             // chains are acyclic (a refine result is defined after its operand); bounded all the same
@@ -232,4 +333,5 @@ fn erase_facts_func(f: &mut Func) {
     }
     values.iter_mut().for_each(|v| erase_ty(&mut v.ty));
     oxiscript_ir::build::renumber(f);
+    cnt
 }

@@ -30,15 +30,20 @@ pub struct FactOptions {
     pub nonnull: bool,
     /// Integer comparison facts (J1) and refined integer block parameters (J1b).
     pub integers: bool,
+    /// Bounds facts (slice S7): `inbounds` on the index of a loop over an array or string, the loop counter's `ge(0)`
+    /// and the overflow-free increment (J3 b, d; F-9). Each change is verified before it is kept.
+    pub bounds: bool,
     /// `#check_facts`: every refine is followed by an `assert.fact`, and the module gets the attribute.
     pub check: bool,
 }
 
 impl FactOptions {
     /// What the compiler does by default at opt 1: the facts a backend uses.
-    pub const PRODUCTION: FactOptions = FactOptions { nonnull: true, integers: false, check: false };
+    pub const PRODUCTION: FactOptions = FactOptions { nonnull: true, integers: false, bounds: true, check: false };
+    /// The facts of slice S5 only (`OXI_FACTS=nonnull`), to measure what S7 adds.
+    pub const NONNULL_ONLY: FactOptions = FactOptions { nonnull: true, integers: false, bounds: false, check: false };
     /// `#check_facts` builds: every fact kind, with the run-time check.
-    pub const CHECK: FactOptions = FactOptions { nonnull: true, integers: true, check: true };
+    pub const CHECK: FactOptions = FactOptions { nonnull: true, integers: true, bounds: true, check: true };
 }
 
 /// Static numbers of one run (instructions in the IR, not executed ones).
@@ -58,9 +63,15 @@ pub struct FactStats {
     pub unopt_total: usize,
     /// `unopt` whose operand carries `NonNull`: the backend omits their null test.
     pub unopt_nonnull: usize,
-    /// `unopt` sites that a `not(is_null x)` guard (`x !== null`) would have covered, which F-2 does not accept
-    /// (spec 6.2 names `is_null` and `cmp` only): reported for the lead, nothing is done with them.
+    /// Always 0 since slice S7 (F-2 accepts `not(is_null x)`, so `x !== null` guards are produced like the others).
     pub unopt_via_not: usize,
+    /// Slice S7: loops given bounds facts (candidates found, kept, and refused by the verifier and rolled back).
+    pub bounds_candidates: usize,
+    pub bounds_kept: usize,
+    pub bounds_rolled_back: usize,
+    /// `refine ... {inbounds(..)}` and `refine ... {ge(0)}` (after an increment) created and kept.
+    pub inbounds_refines: usize,
+    pub incr_refines: usize,
 }
 
 impl FactStats {
@@ -73,22 +84,38 @@ impl FactStats {
         self.unopt_total += o.unopt_total;
         self.unopt_nonnull += o.unopt_nonnull;
         self.unopt_via_not += o.unopt_via_not;
+        self.bounds_candidates += o.bounds_candidates;
+        self.bounds_kept += o.bounds_kept;
+        self.bounds_rolled_back += o.bounds_rolled_back;
+        self.inbounds_refines += o.inbounds_refines;
+        self.incr_refines += o.incr_refines;
     }
 }
 
 /// Produce facts in every function of `m`. The module must verify (the caller verifies after).
 pub fn produce(m: &mut Module, o: FactOptions) -> FactStats {
     let mut st = FactStats::default();
-    if o.nonnull || o.integers {
+    if o.nonnull || o.integers || o.bounds {
         // SG-3: a function the ownership model explained before is explained after (debug builds, the test harnesses
         // and `OXI_OWNERSHIP=1`; a `refine` aliases its operand, O-6)
         let check = crate::opt::ownership_checks_enabled();
         let tg = std::cell::OnceCell::new();
         let cg = std::cell::OnceCell::new();
+        let mut calls: Option<std::rc::Rc<std::collections::HashMap<String, crate::bounds::Resz>>> = None;
         for fi in 0..m.funcs.len() {
             let mut before: Option<Func> = None;
             let n0 = st.funcs_changed;
             produce_func(&mut m.funcs[fi], o, &mut st, check.then_some(&mut before));
+            if o.bounds {
+                let mut g = m.funcs[fi].clone();
+                if bounds_func(m, &mut g, o, &mut st, &mut calls) {
+                    if before.is_none() && check {
+                        before = Some(m.funcs[fi].clone());
+                    }
+                    m.funcs[fi] = g;
+                    st.funcs_changed += 1;
+                }
+            }
             if let (Some(before), true) = (before, st.funcs_changed > n0) {
                 let tg = tg.get_or_init(|| crate::type_graph::TypeGraph::build(m));
                 let cg = cg.get_or_init(|| crate::effects::CallSummaries::build(m, tg));
@@ -287,7 +314,6 @@ fn produce_func(f: &mut Func, o: FactOptions, st: &mut FactStats, before: Option
     let single = single_edges(f);
     // guards: block -> nullable values known non-null in it; and the integer refines of the block
     let mut nn: HashMap<usize, Vec<ValueId>> = HashMap::new();
-    let mut via_not: HashMap<usize, Vec<ValueId>> = HashMap::new();
     let mut ints: Vec<(usize, ValueId, Vec<Fact>)> = Vec::new();
     for (bi, p) in single.iter().enumerate() {
         let Some(p) = *p else { continue };
@@ -298,8 +324,9 @@ fn produce_func(f: &mut Func, o: FactOptions, st: &mut FactStats, before: Option
                 nn.entry(bi).or_default().push(*x);
             }
         } else if let Some(x) = notnull.get(cond) {
-            if taken && matches!(f.ty(*x), Ty::Opt(_)) {
-                via_not.entry(bi).or_default().push(*x);
+            // `x !== null` is `not(is_null x)`: the non-null edge is the `then` edge (F-2 accepts one `not`)
+            if o.nonnull && taken && matches!(f.ty(*x), Ty::Opt(_)) {
+                nn.entry(bi).or_default().push(*x);
             }
         } else if let Some((op, a, b)) = cmps.get(cond) {
             let r = if taken { *op } else { negate(*op) };
@@ -311,17 +338,12 @@ fn produce_func(f: &mut Func, o: FactOptions, st: &mut FactStats, before: Option
             }
         }
     }
-    if nn.is_empty() && via_not.is_empty() && ints.is_empty() && !pre_refined {
+    if nn.is_empty() && ints.is_empty() && !pre_refined {
         return;
     }
     let Ok(cfg) = layout::analyze(f) else { return };
     if let Some(b) = before {
         *b = Some(f.clone());
-    }
-    // sites that a `not(is_null x)` guard would have covered: counted, not used
-    if !via_not.is_empty() {
-        let (_, sites) = scan(f, &cfg, &via_not);
-        st.unopt_via_not += sites.iter().flatten().filter(|s| matches!(s, Site::Unopt(..))).count();
     }
     let mut changed = false;
     let mut used_names: HashSet<String> = f.values.iter().map(|v| v.name.clone()).collect();
@@ -480,6 +502,250 @@ fn refine_params(f: &mut Func, cfg: &Cfg, o: FactOptions, st: &mut FactStats) ->
                 st.params_refined += 1;
                 changed = true;
             }
+        }
+    }
+    changed
+}
+
+// ---- slice S7: bounds facts ----------------------------------------------------------------------------------------
+
+/// A guarded index: block `blk` is entered only through the true edge of `br_if (lt idx n)`, `idx` is a block parameter
+/// (a loop counter) and `n` the length of the array or string `a`; some access in the blocks `blk` dominates uses `idx`
+/// on the same `a`.
+struct BoundsCand {
+    blk: usize,
+    idx: ValueId,
+    n: ValueId,
+    a: ValueId,
+}
+
+/// The constant of every `const` instruction.
+fn int_consts(f: &Func) -> HashMap<ValueId, i128> {
+    let mut m = HashMap::new();
+    for b in &f.blocks {
+        for i in &b.insts {
+            if let (Op::Const(Const::Int(c)), Some(r)) = (&i.op, i.results.first()) {
+                m.insert(*r, *c);
+            }
+        }
+    }
+    m
+}
+
+fn find_bounds_cand(f: &Func, cfg: &Cfg, single: &[Option<usize>], tried: &HashSet<(String, String)>) -> Option<BoundsCand> {
+    let roots = crate::bounds::refine_map(f);
+    let mut def: HashMap<ValueId, &Op> = HashMap::new();
+    let mut is_param: HashSet<ValueId> = HashSet::new();
+    for (bi, b) in f.blocks.iter().enumerate() {
+        if bi != 0 {
+            is_param.extend(b.params.iter().copied());
+        }
+        for i in &b.insts {
+            if let Some(r) = i.results.first() {
+                def.insert(*r, &i.op);
+            }
+        }
+    }
+    for &b in &cfg.rpo {
+        let Some(p) = single[b] else { continue };
+        let Terminator::BrIf { cond, then, .. } = &f.blocks[p].term else { continue };
+        if then.block.0 as usize != b {
+            continue;
+        }
+        let Some(Op::Cmp { op: CmpOp::Lt, a: idx, b: n }) = def.get(cond).copied() else { continue };
+        if f.ty(*idx).base() != &Ty::I32 || !is_param.contains(idx) {
+            continue;
+        }
+        let a = match def.get(n).copied() {
+            Some(Op::ArrayLen { arr }) => *arr,
+            Some(Op::StrLen { s }) => *s,
+            _ => continue,
+        };
+        if tried.contains(&(f.blocks[b].label.clone(), f.value(*idx).name.clone())) {
+            continue;
+        }
+        let ra = crate::bounds::root(&roots, a);
+        // some access with this index to the same array in the blocks `b` dominates
+        let mut stack = vec![b];
+        while let Some(x) = stack.pop() {
+            for i in &f.blocks[x].insts {
+                let hit = match &i.op {
+                    Op::ArrayGet { arr, idx: j } | Op::ArraySet { arr, idx: j, .. } => j == idx && crate::bounds::root(&roots, *arr) == ra,
+                    Op::StrByte { s, idx: j } => j == idx && crate::bounds::root(&roots, *s) == ra,
+                    _ => false,
+                };
+                if hit {
+                    return Some(BoundsCand { blk: b, idx: *idx, n: *n, a });
+                }
+            }
+            stack.extend(cfg.children[x].iter().copied());
+        }
+    }
+    None
+}
+
+/// Apply one candidate to `f`: `refine idx {lt(n), ge(0), inbounds(a)}` at the head of the guarded block, the accesses and
+/// branch arguments it dominates use the refined value, the increments that feed the counter's block parameter are
+/// refined `ge(0)` (J3 d), and the block parameters take the facts every incoming value carries (J1b, with the
+/// counter's `ge(0)` assumed by the producer and checked by the verifier).
+fn apply_bounds_cand(f: &mut Func, cfg: &Cfg, c: &BoundsCand, o: FactOptions, st: &mut FactStats) {
+    let roots = crate::bounds::refine_map(f);
+    let ra = crate::bounds::root(&roots, c.a);
+    let consts = int_consts(f);
+    let mut used: HashSet<String> = f.values.iter().map(|v| v.name.clone()).collect();
+    let mut ins: HashMap<usize, Vec<(usize, usize, Inst)>> = HashMap::new(); // block -> (position, order, inst)
+    let mut order = 0usize;
+    let mut push = |ins: &mut HashMap<usize, Vec<(usize, usize, Inst)>>, b: usize, pos: usize, i: Inst| {
+        order += 1;
+        ins.entry(b).or_default().push((pos, order, i));
+    };
+    let newval = |f: &mut Func, base: &str, ty: Ty, used: &mut HashSet<String>| -> ValueId {
+        let id = ValueId(f.values.len() as u32);
+        let name = fresh_name(used, base);
+        f.values.push(ValueInfo { name, ty });
+        id
+    };
+    // the refine of the counter
+    let facts = FactSet(vec![Fact::Lt(FactOperand::Val(c.n)), Fact::Ge(FactOperand::Int(0)), Fact::InBounds(c.a)]);
+    let r = newval(f, &f.value(c.idx).name.clone(), Ty::Refined(Box::new(Ty::I32), facts.clone()), &mut used);
+    push(&mut ins, c.blk, 0, Inst { results: vec![r], op: Op::Refine { val: c.idx, facts: facts.clone() }, loc: None });
+    if o.check {
+        push(&mut ins, c.blk, 0, Inst { results: vec![], op: Op::AssertFact { val: r, facts: facts.clone() }, loc: None });
+        st.asserts += 1;
+    }
+    st.inbounds_refines += 1;
+    // the blocks the guarded block dominates
+    let mut dom = vec![c.blk];
+    let mut k = 0;
+    while k < dom.len() {
+        let x = dom[k];
+        k += 1;
+        dom.extend(cfg.children[x].iter().copied());
+    }
+    for &x in &dom {
+        for ii in 0..f.blocks[x].insts.len() {
+            let same = |arr: &ValueId| crate::bounds::root(&roots, *arr) == ra;
+            let hit = match &mut f.blocks[x].insts[ii].op {
+                Op::ArrayGet { arr, idx } | Op::ArraySet { arr, idx, .. } if *idx == c.idx && same(arr) => {
+                    *idx = r;
+                    Some(*arr)
+                }
+                Op::StrByte { s, idx } if *idx == c.idx && same(s) => {
+                    *idx = r;
+                    Some(*s)
+                }
+                _ => None,
+            };
+            if let (Some(a), true) = (hit, o.check) {
+                let fs = FactSet(vec![Fact::InBounds(a)]);
+                push(&mut ins, x, ii, Inst { results: vec![], op: Op::AssertFact { val: r, facts: fs }, loc: None });
+                st.asserts += 1;
+            }
+        }
+        for t in f.blocks[x].term.targets_mut() {
+            for a in &mut t.args {
+                if *a == c.idx {
+                    *a = r;
+                }
+            }
+        }
+    }
+    // the increments that feed the counter's own block parameter (a trap-mode `add x, 0|1`): refined `ge(0)` (J3 d)
+    let Some(h) = (0..f.blocks.len()).find(|&b| f.blocks[b].params.contains(&c.idx)) else { return };
+    let k = f.blocks[h].params.iter().position(|p| *p == c.idx).unwrap_or(0);
+    let mut adds: HashMap<ValueId, (usize, usize)> = HashMap::new();
+    for (bi, b) in f.blocks.iter().enumerate() {
+        for (ii, i) in b.insts.iter().enumerate() {
+            if let (Op::Bin { op: BinOp::Add, ovf: Ovf::Trap, a, b: bb }, Some(res)) = (&i.op, i.results.first()) {
+                if f.ty(*a).base() == &Ty::I32 && matches!(consts.get(bb), Some(0 | 1)) {
+                    adds.insert(*res, (bi, ii));
+                }
+            }
+        }
+    }
+    let mut done: HashMap<ValueId, ValueId> = HashMap::new();
+    for bi in 0..f.blocks.len() {
+        let nt = f.blocks[bi].term.targets().len();
+        for ti in 0..nt {
+            let (tb, arg) = {
+                let t = &f.blocks[bi].term.targets()[ti];
+                (t.block.0 as usize, t.args.get(k).copied())
+            };
+            let (true, Some(arg)) = (tb == h, arg) else { continue };
+            let Some(&(ab, ai)) = adds.get(&arg) else { continue };
+            let fs = FactSet(vec![Fact::Ge(FactOperand::Int(0))]);
+            let nv = match done.get(&arg) {
+                Some(v) => *v,
+                None => {
+                    let nv = newval(f, &f.value(arg).name.clone(), Ty::Refined(Box::new(Ty::I32), fs.clone()), &mut used);
+                    push(&mut ins, ab, ai + 1, Inst { results: vec![nv], op: Op::Refine { val: arg, facts: fs.clone() }, loc: None });
+                    if o.check {
+                        push(&mut ins, ab, ai + 1, Inst { results: vec![], op: Op::AssertFact { val: nv, facts: fs }, loc: None });
+                        st.asserts += 1;
+                    }
+                    st.incr_refines += 1;
+                    done.insert(arg, nv);
+                    nv
+                }
+            };
+            if let Some(t) = f.blocks[bi].term.targets_mut().into_iter().nth(ti) {
+                t.args[k] = nv;
+            }
+        }
+    }
+    for (b, mut list) in ins {
+        list.sort_by_key(|(pos, ord, _)| (*pos, *ord));
+        let old = std::mem::take(&mut f.blocks[b].insts);
+        let mut out = Vec::with_capacity(old.len() + list.len());
+        let mut it = list.into_iter().peekable();
+        for (ii, inst) in old.into_iter().enumerate() {
+            while it.peek().is_some_and(|(pos, _, _)| *pos <= ii) {
+                out.push(it.next().map(|x| x.2).unwrap_or_else(|| unreachable!()));
+            }
+            out.push(inst);
+        }
+        out.extend(it.map(|x| x.2));
+        f.blocks[b].insts = out;
+    }
+    // J1b: the join blocks take the facts every incoming value carries (the verifier checks every edge)
+    let popts = FactOptions { nonnull: false, integers: true, bounds: true, check: o.check };
+    refine_params(f, cfg, popts, st);
+    renumber(f);
+}
+
+/// Slice S7: give the loops of `f` bounds facts, one loop at a time, each change verified before it is kept (a change the
+/// verifier refuses is rolled back and counted: a producer bug shows as a number, never as a broken build). Returns
+/// whether `f` changed.
+fn bounds_func(m: &Module, f: &mut Func, o: FactOptions, st: &mut FactStats, calls: &mut Option<std::rc::Rc<HashMap<String, crate::bounds::Resz>>>) -> bool {
+    let (mut access, mut len) = (false, false);
+    for i in f.blocks.iter().flat_map(|b| &b.insts) {
+        match i.op {
+            Op::ArrayGet { .. } | Op::ArraySet { .. } | Op::StrByte { .. } => access = true,
+            Op::ArrayLen { .. } | Op::StrLen { .. } => len = true,
+            _ => {}
+        }
+    }
+    if !(access && len) || f.blocks.len() < 3 || f.has_attr("async_poll") {
+        return false;
+    }
+    let mut tried: HashSet<(String, String)> = HashSet::new();
+    let mut changed = false;
+    for _ in 0..64 {
+        let single = single_edges(f);
+        let Ok(cfg) = layout::analyze(f) else { return changed };
+        let Some(c) = find_bounds_cand(f, &cfg, &single, &tried) else { break };
+        tried.insert((f.blocks[c.blk].label.clone(), f.value(c.idx).name.clone()));
+        st.bounds_candidates += 1;
+        let mut g = f.clone();
+        let mut gs = FactStats::default();
+        apply_bounds_cand(&mut g, &cfg, &c, o, &mut gs);
+        if crate::verify::verify_func(m, &g, calls).is_empty() {
+            *f = g;
+            st.add(&gs);
+            st.bounds_kept += 1;
+            changed = true;
+        } else {
+            st.bounds_rolled_back += 1;
         }
     }
     changed

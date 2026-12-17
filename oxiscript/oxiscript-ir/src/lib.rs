@@ -27,6 +27,7 @@
 pub mod async_rt;
 pub mod async_split;
 pub mod build;
+pub mod bounds;
 pub mod effects;
 pub mod facts;
 pub mod host;

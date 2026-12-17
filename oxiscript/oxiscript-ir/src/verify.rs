@@ -4,6 +4,7 @@
 //! reference-count balance (that is the RC-balance checker of slice 8.M,
 //! specified against the ownership table in `docs/oxiscript/ir.md`).
 
+use crate::bounds::{self, op_resz, Resz};
 use crate::types::*;
 use oxiscript_abi::WasmTy;
 use std::collections::{HashMap, HashSet};
@@ -74,6 +75,7 @@ pub fn verify_with(m: &Module, opts: VerifyOptions) -> Vec<VerifyError> {
         func: None,
         field_ix: HashMap::new(),
         consts: HashMap::new(),
+        calls: None,
     };
     v.ids_prepass();
     if !v.errs.is_empty() {
@@ -88,6 +90,24 @@ pub fn verify_with(m: &Module, opts: VerifyOptions) -> Vec<VerifyError> {
             v.errs.extend(rep.extended);
         }
     }
+    v.errs
+}
+
+/// Verify one function of `m` (core rules only) without building the module-wide tables again: what a producer needs
+/// to test a change before committing to it. `calls` caches the resize summaries across calls (F-6). The function
+/// must be numbered canonically (`build::renumber`) and may be a changed copy of one of `m`.
+pub fn verify_func(m: &Module, f: &Func, calls: &mut Option<std::rc::Rc<HashMap<String, Resz>>>) -> Vec<VerifyError> {
+    let mut v = Verifier {
+        m,
+        opts: VerifyOptions::default(),
+        errs: Vec::new(),
+        func: Some(f.name.clone()),
+        field_ix: HashMap::new(),
+        consts: HashMap::new(),
+        calls: calls.take(),
+    };
+    v.function(f);
+    *calls = v.calls.take();
     v.errs
 }
 
@@ -139,6 +159,36 @@ struct Verifier<'a> {
     /// The integer constants of the function being verified (only filled for functions with refined values, S5):
     /// what J0 and the constant arguments of refined block parameters (V-TYPE-3) look at.
     consts: HashMap<ValueId, i128>,
+    /// Resize summaries of the functions of the module (F-6), built once for a module with an `inbounds` fact.
+    calls: Option<std::rc::Rc<HashMap<String, Resz>>>,
+}
+
+/// What F-6 needs about the function being verified (only built when it has an `inbounds` fact): the `refine` roots,
+/// the natural loops, what each block may resize, and the summaries of the callees.
+struct FactEnv {
+    roots: HashMap<ValueId, ValueId>,
+    loops: Vec<Vec<bool>>,
+    block_resz: Vec<Resz>,
+    reach: Vec<bool>,
+    calls: std::rc::Rc<HashMap<String, Resz>>,
+}
+
+impl FactEnv {
+    /// Can the array type `key` have been resized on a path from the definition `d` to the use `u` (F-6, spec 6.3)?
+    /// Same block: the instructions between. Otherwise the innermost loop that contains both, or the whole function.
+    fn stale(&self, f: &Func, d: (usize, i64), u: (usize, i64), key: &str) -> bool {
+        if d.0 == u.0 {
+            if d.1 >= u.1 {
+                return true;
+            }
+            let b = &f.blocks[d.0];
+            let lo = usize::try_from(d.1 + 1).unwrap_or(0);
+            let hi = usize::try_from(u.1).unwrap_or(0).min(b.insts.len());
+            return b.insts.get(lo..hi).unwrap_or(&[]).iter().any(|i| op_resz(f, &i.op, &self.calls).hits(key));
+        }
+        let region = self.loops.iter().filter(|l| l[d.0] && l[u.0]).min_by_key(|l| l.iter().filter(|x| **x).count());
+        (0..self.block_resz.len()).any(|b| self.reach[b] && region.is_none_or(|l| l[b]) && self.block_resz[b].hits(key))
+    }
 }
 
 impl<'a> Verifier<'a> {
@@ -963,6 +1013,30 @@ impl<'a> Verifier<'a> {
             }
         }
 
+        // F-6: array facts need the loops and the resize sets (only for functions that have an `inbounds` fact)
+        let has_bounds = has_facts
+            && (f.values.iter().any(|v| matches!(&v.ty, Ty::Refined(_, fs) if fs.0.iter().any(|x| matches!(x, Fact::InBounds(_)))))
+                || f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(&i.op, Op::AssertFact { facts, .. } | Op::Refine { facts, .. } if facts.0.iter().any(|x| matches!(x, Fact::InBounds(_))))));
+        let env: Option<FactEnv> = has_bounds.then(|| {
+            let calls = self.calls.get_or_insert_with(|| std::rc::Rc::new(bounds::module_resz(self.m))).clone();
+            let block_resz = f
+                .blocks
+                .iter()
+                .map(|b| {
+                    let mut r = Resz::default();
+                    for i in &b.insts {
+                        let o = op_resz(f, &i.op, &calls);
+                        r.all |= o.all;
+                        r.tys.extend(o.tys);
+                    }
+                    if matches!(b.term, Terminator::Await { .. }) {
+                        r.all = true;
+                    }
+                    r
+                })
+                .collect();
+            FactEnv { roots: bounds::refine_map(f), loops: bounds::natural_loops(&succs, &reach, &dominates), block_resz, reach: reach.clone(), calls }
+        });
         if has_facts {
             // J1b: the values a refined block parameter's facts name are defined strictly before its block
             for (bi, b) in f.blocks.iter().enumerate().skip(1) {
@@ -1007,7 +1081,10 @@ impl<'a> Verifier<'a> {
                 }
                 self.inst(f, b, inst);
                 if let Op::Refine { val, facts } = &inst.op {
-                    self.check_refine(f, bi, *val, facts, &def, &preds);
+                    self.check_refine(f, bi, ii, *val, facts, &def, &preds, env.as_ref());
+                }
+                if let Some(env) = &env {
+                    self.check_bounds_use(f, bi, ii, &inst.op, &def, env);
                 }
             }
             for o in b.term.operands() {
@@ -1110,12 +1187,15 @@ impl<'a> Verifier<'a> {
 
     /// F-1, F-2, F-4: every fact of a `refine` has one justification (spec 8.IR2 6.2). J0: the operand is an integer
     /// constant that satisfies an integer fact with a constant operand. J1: the block has exactly one predecessor
-    /// edge, the `then` or `els` edge of a `br_if` on a `cmp` or `is_null` of the refined value, and the fact follows
-    /// from the comparison on that edge. J3 (a): the fact is one of the facts the operand's type already carries
-    /// (restated). The other derivations (`InBounds`, length snapshots, the transitivity rules) arrive with slice S7
-    /// and are refused until then. Integer facts and `NonNull` never become stale (F-6), so availability is the
-    /// dominance of the fact operands, checked with the other uses.
-    fn check_refine(&mut self, f: &Func, bi: usize, val: ValueId, facts: &FactSet, def: &[(usize, i64)], preds: &[Vec<usize>]) {
+    /// edge, the `then` or `els` edge of a `br_if` on a `cmp`, an `is_null` or the `not` of one, of the refined value,
+    /// and the fact follows from the comparison on that edge. J3 (slice S7): (a) carry-over of a fact the operand's
+    /// type carries (an `inbounds` fact only while no resize can have happened since, F-6), (b) `x < n`, `n` a
+    /// length snapshot of `a`, and `x >= 0` give `inbounds(a)`, (c) `ge(0)` from an unsigned type or a weaker
+    /// carried bound, (d) `ge(0)` of a trap-mode `add x, c` with `c` the constant 0 or 1 and `x` carrying `lt` and
+    /// `ge(0)`, and the transitivity rules through constants. Integer facts and `NonNull` never become stale (F-6),
+    /// so their availability is the dominance of the fact operands, checked with the other uses.
+    #[allow(clippy::too_many_arguments)]
+    fn check_refine(&mut self, f: &Func, bi: usize, ii: usize, val: ValueId, facts: &FactSet, def: &[(usize, i64)], preds: &[Vec<usize>], env: Option<&FactEnv>) {
         let carried: &[Fact] = match f.ty(val) {
             Ty::Refined(_, h) => &h.0,
             _ => &[],
@@ -1123,35 +1203,93 @@ impl<'a> Verifier<'a> {
         let guard = edge_guard(f, bi, preds, def);
         let konst = |v: ValueId| self.consts.get(&v).copied();
         let mut bad: Vec<(&'static str, String)> = Vec::new();
+        let text = |fact: &Fact| crate::print::facts_text(&FactSet(vec![fact.clone()]), &|v| format!("%{}", f.value(v).name));
+        // the facts the new value is known to have so far (carried ones and the ones justified below): the premises of J3
+        let mut avail: Vec<Fact> = carried.to_vec();
+        let here = (bi, ii as i64);
         for fact in &facts.0 {
-            if carried.contains(fact) {
+            if matches!(fact, Fact::InBounds(_)) {
                 continue;
             }
-            if let Some(c) = konst(val) {
-                if const_satisfies(c, fact) {
-                    continue;
+            let ok = carried.contains(fact)
+                || konst(val).is_some_and(|c| const_satisfies(c, fact))
+                || guard.as_ref().is_some_and(|g| guard_gives(g, val, fact, &konst))
+                || derived_int(f, val, fact, &avail, def, &konst);
+            if ok {
+                avail.push(fact.clone());
+                continue;
+            }
+            let rule = if guard.is_none() && bi != 0 && preds.get(bi).is_some_and(|p| p.len() != 1) { "F-2" } else { "F-1" };
+            let why = if rule == "F-2" {
+                "the block of the `refine` must have exactly one predecessor edge, and that edge a `br_if` on the fact's comparison"
+            } else {
+                "no constant, edge guard, carried fact or derivation justifies it"
+            };
+            bad.push((rule, format!("block `{}`: fact `{}` of `refine %{}` is not justified: {why}", f.blocks[bi].label, text(fact), f.value(val).name)));
+        }
+        for fact in &facts.0 {
+            let Fact::InBounds(a) = fact else { continue };
+            let Some(env) = env else {
+                bad.push(("F-4", format!("block `{}`: `{}` has no bounds environment", f.blocks[bi].label, text(fact))));
+                continue;
+            };
+            let a_root = bounds::root(&env.roots, *a);
+            let is_arr = matches!(f.ty(*a).base(), Ty::Array(_));
+            let key = bounds::array_key(f.ty(*a));
+            // carried: restated, the array may have been resized since
+            if carried.contains(fact) {
+                if is_arr && env.stale(f, def[val.0 as usize], here, &key) {
+                    bad.push(("F-6", format!("block `{}`: `{}` of `refine %{}` may be stale: the array can be resized since the fact was established", f.blocks[bi].label, text(fact), f.value(val).name)));
+                }
+                continue;
+            }
+            // J3 (b): x < n, n a snapshot of the length of `a`, x >= 0
+            let nonneg = avail.iter().any(|x| matches!(x, Fact::Ge(FactOperand::Int(k)) if *k >= 0) || matches!(x, Fact::Gt(FactOperand::Int(k)) if *k >= -1));
+            let mut verdict: Option<(&'static str, &'static str)> = Some(("F-4", "no derivation gives `inbounds`: needs `lt(n)` with `n` a length snapshot of the array and `ge(0)`"));
+            if nonneg && *f.ty(val).base() == Ty::I32 {
+                for x in &avail {
+                    let Fact::Lt(FactOperand::Val(n)) = x else { continue };
+                    let Some(snap) = snapshot_of(f, *n, a_root, def, env) else { continue };
+                    verdict = match snap {
+                        Some(d) if is_arr && env.stale(f, d, here, &key) => Some(("F-6", "the length snapshot may be stale: the array can be resized between the snapshot and here")),
+                        _ => None,
+                    };
+                    if verdict.is_none() {
+                        break;
+                    }
                 }
             }
-            if let Some(g) = &guard {
-                if guard_gives(g, val, fact, &konst) {
-                    continue;
-                }
+            if let Some((rule, why)) = verdict {
+                bad.push((rule, format!("block `{}`: fact `{}` of `refine %{}` is not justified: {why}", f.blocks[bi].label, text(fact), f.value(val).name)));
             }
-            let text = crate::print::facts_text(&FactSet(vec![fact.clone()]), &|v| format!("%{}", f.value(v).name));
-            let rule = match fact {
-                Fact::InBounds(_) => "F-4",
-                _ if guard.is_none() && bi != 0 && preds.get(bi).is_some_and(|p| p.len() != 1) => "F-2",
-                _ => "F-1",
-            };
-            let why = match rule {
-                "F-4" => "array facts and derived facts arrive with slice S7".to_string(),
-                "F-2" => "the block of the `refine` must have exactly one predecessor edge, and that edge a `br_if` on the fact's comparison".to_string(),
-                _ => "no constant, edge guard or carried fact justifies it".to_string(),
-            };
-            bad.push((rule, format!("block `{}`: fact `{text}` of `refine %{}` is not justified: {why}", f.blocks[bi].label, f.value(val).name)));
         }
         for (r, m) in bad {
             self.er(r, m);
+        }
+    }
+
+    /// F-6 at every use of an array fact: an operand that carries `inbounds(a)` and is the index of an access to the
+    /// same array (a `refine` seen through) must not be stale there. The backend omits the bounds test in exactly
+    /// these accesses (`erase.rs`), so this is the check that makes the omission safe.
+    fn check_bounds_use(&mut self, f: &Func, bi: usize, ii: usize, op: &Op, def: &[(usize, i64)], env: &FactEnv) {
+        let uses: Vec<(ValueId, ValueId)> = match op {
+            Op::ArrayGet { arr, idx } | Op::ArraySet { arr, idx, .. } => vec![(*arr, *idx)],
+            Op::StrByte { s, idx } => vec![(*s, *idx)],
+            Op::AssertFact { val, facts } => facts.0.iter().filter_map(|x| if let Fact::InBounds(a) = x { Some((*a, *val)) } else { None }).collect(),
+            _ => Vec::new(),
+        };
+        for (arr, idx) in uses {
+            let Ty::Refined(_, fs) = f.ty(idx) else { continue };
+            let ar = bounds::root(&env.roots, arr);
+            for x in &fs.0 {
+                let Fact::InBounds(a2) = x else { continue };
+                if bounds::root(&env.roots, *a2) != ar || !matches!(f.ty(arr).base(), Ty::Array(_)) {
+                    continue;
+                }
+                if env.stale(f, def[idx.0 as usize], (bi, ii as i64), &bounds::array_key(f.ty(arr))) {
+                    self.er("F-6", format!("block `{}`: use of the `inbounds` fact of %{} on an access to the same array may be stale (a resize can happen since the fact was established)", f.blocks[bi].label, f.value(idx).name));
+                }
+            }
         }
     }
 
@@ -1439,6 +1577,9 @@ impl<'a> Verifier<'a> {
                         "{ctx}: V-OP-SELECT: select needs a bool condition and two equal scalar (or same-interface capability) operands"
                     ));
                 }
+            }
+            Op::ArrayGetNb { .. } | Op::ArraySetNb { .. } | Op::StrByteNb { .. } => {
+                self.er("F-7", format!("{ctx}: an unchecked access is made by the backend only; a module cannot contain one"));
             }
             Op::CapNone => {
                 want_results!(1);
@@ -1964,6 +2105,72 @@ pub(crate) enum Guard {
 
 /// The guard of block `bi`: the block has exactly one predecessor edge (a `br_if` with both targets in the block is two
 /// edges), and that edge is the `then` or `els` of a `br_if` whose condition is an `is_null` or an integer `cmp`.
+/// `n` as a length snapshot of the array or string `a_root`: `Some(None)` for a string (never stale), `Some(Some(def))`
+/// for an array (the definition to test for staleness), `None` when `n` is no snapshot of `a_root` (J3 b). `n` may be
+/// refined with `le(m)` for such a snapshot `m`.
+fn snapshot_of(f: &Func, n: ValueId, a_root: ValueId, def: &[(usize, i64)], env: &FactEnv) -> Option<Option<(usize, i64)>> {
+    let direct = |m: ValueId| -> Option<Option<(usize, i64)>> {
+        let (db, di) = *def.get(m.0 as usize)?;
+        let inst = f.blocks.get(db)?.insts.get(usize::try_from(di).ok()?)?;
+        match &inst.op {
+            Op::ArrayLen { arr } if bounds::root(&env.roots, *arr) == a_root => Some(Some((db, di))),
+            Op::StrLen { s } if bounds::root(&env.roots, *s) == a_root => Some(None),
+            _ => None,
+        }
+    };
+    if let Some(r) = direct(n) {
+        return Some(r);
+    }
+    if let Ty::Refined(_, fs) = f.ty(n) {
+        for x in &fs.0 {
+            if let Fact::Le(FactOperand::Val(m)) = x {
+                if let Some(r) = direct(*m) {
+                    return Some(r);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// J3 (c), (d) and transitivity through constants: does `fact` about `val` follow from the facts `avail` of the
+/// value, or from the instruction that defines it? `konst` looks up integer constants.
+fn derived_int(f: &Func, val: ValueId, fact: &Fact, avail: &[Fact], def: &[(usize, i64)], konst: &dyn Fn(ValueId) -> Option<i128>) -> bool {
+    let base = f.ty(val).base();
+    if !base.is_int() {
+        return false;
+    }
+    // transitivity through constants (spec 6.2 J3 d): exactly these combinations
+    let by_const = |avail: &[Fact]| -> bool {
+        use FactOperand::Int;
+        avail.iter().any(|x| match (x, fact) {
+            (Fact::Lt(Int(c1)), Fact::Lt(Int(c2))) | (Fact::Le(Int(c1)), Fact::Le(Int(c2))) => c1 <= c2,
+            (Fact::Lt(Int(c1)), Fact::Le(Int(c2))) => *c1 <= *c2 + 1,
+            (Fact::Le(Int(c1)), Fact::Lt(Int(c2))) => c1 < c2,
+            (Fact::Gt(Int(c1)), Fact::Gt(Int(c2))) | (Fact::Ge(Int(c1)), Fact::Ge(Int(c2))) => c1 >= c2,
+            (Fact::Gt(Int(c1)), Fact::Ge(Int(c2))) => c1 + 1 >= *c2,
+            (Fact::Ge(Int(c1)), Fact::Gt(Int(c2))) => c1 > c2,
+            _ => false,
+        })
+    };
+    if by_const(avail) {
+        return true;
+    }
+    // (c) an unsigned type is `>= 0`
+    if matches!(fact, Fact::Ge(FactOperand::Int(c)) if *c <= 0) && !base.is_signed_int() {
+        return true;
+    }
+    // (d) a trap-mode `add x, c` with the constant `c` in 0..=1 of a value that is `>= 0` and below something: `>= 0`
+    if matches!(fact, Fact::Ge(FactOperand::Int(c)) if *c <= 0) {
+        if let Some((db, di)) = def.get(val.0 as usize).copied() {
+            if let Some(Inst { op: Op::Bin { op: BinOp::Add, ovf: Ovf::Trap, a, b }, .. }) = f.blocks.get(db).and_then(|b| usize::try_from(di).ok().and_then(|k| b.insts.get(k))) {
+                return crate::bounds::carries_nonneg(f.ty(*a)) && crate::bounds::no_overflow_add(f, *a, *b, konst);
+            }
+        }
+    }
+    false
+}
+
 pub(crate) fn edge_guard(f: &Func, bi: usize, preds: &[Vec<usize>], def: &[(usize, i64)]) -> Option<Guard> {
     if bi == 0 || preds.get(bi)?.len() != 1 {
         return None;
@@ -1976,6 +2183,15 @@ pub(crate) fn edge_guard(f: &Func, bi: usize, preds: &[Vec<usize>], def: &[(usiz
     match &inst.op {
         Op::IsNull { val } => Some(Guard::IsNull { val: *val, taken }),
         Op::Cmp { op, a, b } if f.ty(*a).base().is_int() => Some(Guard::Cmp { op: *op, a: *a, b: *b, taken }),
+        // `x !== null` is `not(is_null x)`: the same guard with the edges swapped (exactly one `not`, directly over an
+        // `is_null`; a `not` over anything else, or two of them, give no guard)
+        Op::Un { op: UnOp::Not, a, .. } => {
+            let (db, di) = *def.get(a.0 as usize)?;
+            match &f.blocks.get(db)?.insts.get(usize::try_from(di).ok()?)?.op {
+                Op::IsNull { val } => Some(Guard::IsNull { val: *val, taken: !taken }),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
