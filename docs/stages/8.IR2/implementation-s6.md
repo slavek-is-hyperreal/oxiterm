@@ -79,3 +79,11 @@ Earlier runs of the off arm gave 0.979 and 0.983 (the machine's run-to-run sprea
 * Native (`cargo test --release -p oxiscript-native`, w2c2): 138 passed, 0 failed, including `s6_generated` (12 generated async programs x opt 0/1, 24 modules identical between the splits, 24 native builds, 24 transcripts equal to wasmi, 590 log lines, native fuel 6 998 504 against 6 998 504, 0 dearer).
 * L-1 fuel test: 576 program runs, 538 calls, fuel 782 936 835 on both sides; no corpus program has the recursive-write shape, so the pairs are 0 on the corpus. The pre-S6 lowering is refused by the strict level on that shape, so its fuel cannot be compared per program; L-1 adds one retain/release pair per borrowed reaching hop.
 * `node scripts/check-docs.mjs`: ok.
+
+## 9. Lead decisions (2026-12-17)
+
+1. **Bridge `fn` arguments are borrowed in the verifier model: accepted.** The runtime leak and stale-object checks are clean and the bridge type has no `Drop`, so the model was wrong, not the code. The rule keys on the `oxb_*` import prefix; this is a convention, so the BAD ACTOR round must try a bridge import that keeps its `fn` and check that the IDL or the bindgen output cannot produce one under that prefix. Moving the fact from the name into the import's declaration (an IDL or bindgen attribute) is the preferred follow-up if the round finds the convention fragile.
+2. **Strict ownership in debug, tests, gates and `OXI_OWNERSHIP`, not in every release build: accepted.** A false alarm of the verifier must not break a correct user program. The gate and the test suites run it on the whole compiler output.
+3. **IR origins in Wasm operators, off by default: accepted** (byte offsets move in the linker; the operator sequence does not).
+4. **PG-8:** within the amended limit (2x, D-67, 2026-12-17); every increase is explained above.
+5. `gate quick` clippy findings were fixed after the run; the GitHub gate is the re-run.
