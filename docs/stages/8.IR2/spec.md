@@ -47,6 +47,8 @@ Every requirement has an identifier, a measure, the test that checks it and the 
 | PG-9 | 8.Direct gets the facts | for the AWFY loops and `matmul`: count of `array.get`/`array.set`/`str.byte` whose bounds check is removed by a verified fact [M] (loop versioning and `restrict` belong to 8.Direct, 6.8); the 8.Direct gate (measured win over w2c2) stays with 8.Direct | fact report, S7 | 8.Direct, D-65 |
 
 > **Amendment (owner decision [D-67](../../roadmap/oxiscript.md#d-67), 2026-12-16):** the 1.15x limit of PG-8 applies to `opt 0` and `opt 1`. A future `opt 2` level may exceed it only for optimisations whose OxiPerf run-time gain is measured and reported next to their compile-time cost.
+>
+> **Amendment 2 (owner decision [D-67](../../roadmap/oxiscript.md#d-67), 2026-12-17):** the PG-8 limit for `opt 0` and `opt 1` is **2x** v1 wall time (was 1.15x). Measurement and reporting stay as specified: every slice reports its cumulative factor and explains each increase.
 ### 1.2 Safety
 
 | Id | Requirement | Measure | Checked by | From |
