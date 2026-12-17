@@ -540,6 +540,37 @@ fn int_consts(f: &Func) -> HashMap<ValueId, i128> {
     m
 }
 
+/// A cheap pre-test of the producer (the verifier decides): every value that reaches the counter's block parameter is a
+/// constant >= 0, the counter itself, a trap-mode `x + 0|1` or a value the counter's block already carries `ge(0)` for.
+/// A loop that starts at a parameter or steps by an unknown amount is not worth a candidate (it would be rolled back).
+fn counter_starts_nonneg(f: &Func, idx: ValueId, consts: &HashMap<ValueId, i128>, def: &HashMap<ValueId, &Op>) -> bool {
+    let Some(h) = (1..f.blocks.len()).find(|&b| f.blocks[b].params.contains(&idx)) else { return false };
+    let k = f.blocks[h].params.iter().position(|p| *p == idx).unwrap_or(0);
+    let mut any = false;
+    for b in &f.blocks {
+        for t in b.term.targets() {
+            if t.block.0 as usize != h {
+                continue;
+            }
+            let Some(&a) = t.args.get(k) else { return false };
+            any = true;
+            let ok = match consts.get(&a) {
+                Some(c) => *c >= 0,
+                None => {
+                    a == idx
+                        || matches!(def.get(&a), Some(Op::Bin { op: BinOp::Add, ovf: Ovf::Trap, b, .. }) if matches!(consts.get(b), Some(0 | 1)))
+                        || crate::bounds::carries_nonneg(f.ty(a))
+                        || f.blocks.iter().any(|bb| bb.params.contains(&a))
+                }
+            };
+            if !ok {
+                return false;
+            }
+        }
+    }
+    any
+}
+
 fn find_bounds_cand(f: &Func, cfg: &Cfg, single: &[Option<usize>], tried: &HashSet<(String, String)>) -> Option<BoundsCand> {
     let roots = crate::bounds::refine_map(f);
     let mut def: HashMap<ValueId, &Op> = HashMap::new();
@@ -554,6 +585,7 @@ fn find_bounds_cand(f: &Func, cfg: &Cfg, single: &[Option<usize>], tried: &HashS
             }
         }
     }
+    let consts = int_consts(f);
     for &b in &cfg.rpo {
         let Some(p) = single[b] else { continue };
         let Terminator::BrIf { cond, then, .. } = &f.blocks[p].term else { continue };
@@ -570,6 +602,9 @@ fn find_bounds_cand(f: &Func, cfg: &Cfg, single: &[Option<usize>], tried: &HashS
             _ => continue,
         };
         if tried.contains(&(f.blocks[b].label.clone(), f.value(*idx).name.clone())) {
+            continue;
+        }
+        if !counter_starts_nonneg(f, *idx, &consts, &def) {
             continue;
         }
         let ra = crate::bounds::root(&roots, a);
