@@ -41,7 +41,7 @@ pub(crate) fn tile(name: &str, raw: &[(usize, usize, Origin)], code: &[u8]) -> F
     }
     let mut ranges: Vec<(u32, u32, Origin)> = Vec::new();
     let mut at = 0usize;
-    let mut push = |ranges: &mut Vec<(u32, u32, Origin)>, a: usize, b: usize, o: Origin| {
+    let push = |ranges: &mut Vec<(u32, u32, Origin)>, a: usize, b: usize, o: Origin| {
         if b > a {
             match ranges.last_mut() {
                 Some(l) if l.2 == Origin::Glue && o == Origin::Glue => l.1 = b as u32,

@@ -211,7 +211,8 @@ impl<'a> Model<'a> {
                             v.push(*a);
                         }
                     }
-                } else if let Some(imp) = self.m.import(callee) {
+                } else {
+                    let imp = self.m.import(callee)?;
                     if !(self.bridge_borrows && imp.module == "oxi:rt" && imp.field.starts_with("oxb_")) {
                         for a in args {
                             if matches!(self.f.ty(*a).base(), Ty::Fn(_)) {
@@ -219,8 +220,6 @@ impl<'a> Model<'a> {
                             }
                         }
                     }
-                } else {
-                    return None;
                 }
             }
             Op::Intrinsic { .. } | Op::Load { .. } | Op::Store { .. } => return None,
