@@ -122,3 +122,10 @@ Deviations from the spec: (1) the producer handles only the loop shape `idx < ar
 * **`edge_guard` and J1b (S5)**: counts edges (a `br_if` with both targets equal is two); a refined block parameter needs the fact on **every** incoming edge, carry-over included.
 * **Layout and liveness (S2/S3)**: the one-pass/two-pass code generator and the removed peephole: the differential is byte-level (manifest) and behavioural, but a rare shape (irreducible after inlining, `br_table` plans with shared targets) is only covered by the generated modules.
 * **IR origins (S6)**: operator ranges recorded in the Wasm bytes, off by default; the linker changes the bytes.
+
+## Lead decisions (2026-12-17)
+
+1. **The narrow J3 producer is accepted** (loops of the shape `idx < array.len a`, `idx` a block parameter starting at a non-negative constant). Loops bounded by a parameter or a constant (matmul, sieve, queens, permute, mandelbrot) need hoisting or loop versioning, which the spec keeps out of the Wasm path in 8.IR2 (6.5); they are 8.Perf / 8.Direct items, not S7 debts.
+2. **`string_template` on w2c2 (+6.6 % wall time with -4.4 % fuel and -2.4 % on wasmi) is recorded, not blocking.** The measurement is indicative and the Wasm differs in one loop; the native slowdown is most likely code layout in the C compiler, but it is unexplained. It is the first item of the 8.Perf measurement list: reproduce with more rounds, then compare the generated C and the machine code of that loop.
+3. **The `fuel_cost_t7` re-record is accepted:** five entries, all decreases at opt 1, each explained.
+4. `OXI_FACTS=nonnull` no longer reproduces S5 exactly (the widened F-2 runs in both arms); accepted, and the switch is documented as "no bounds facts", not "S5".
