@@ -572,7 +572,7 @@ fn measure_p2c_generator_elisions_due_to_the_graph() {
 /// Per-call fuel of `calls` for `src` (no host imports) compiled at `opt` for `target`.
 fn fuel_on_target(src: &str, opt: u8, target: oxiscript_wasm::Target, calls: &[(&str, i32)]) -> Vec<u64> {
     let o = Options { target, opt_level: opt, ..Options::default() };
-    let wasm = compile_program("main", src, &mut MapLoader::default(), &[], &o).unwrap_or_else(|e| panic!("{e}")).wasm;
+    let wasm = compile_program("main", src, &mut MapLoader::default(), &[], &o).unwrap_or_else(|e| panic!("{e}\n--- source ---\n{src}")).wasm;
     let host = oxiscript_runtime::Host::with_options(
         Limits { fuel_per_call: u64::MAX / 4, ..Limits::default() },
         oxiscript_runtime::HostOptions { max_target: oxiscript_wasm::Target::Server, ..Default::default() },
