@@ -178,6 +178,9 @@ pub enum RuntimeMode {
 
 #[derive(Clone, Debug)]
 pub struct CompileOptions {
+    /// Record the IR origins of the emitted code (`Output::origins`, [`origin`], for 8.Direct and the tests): one more pass
+    /// over every function body, so off by default.
+    pub record_origins: bool,
     /// Granted host interfaces (typed-boundary check and callback trampolines).
     pub interfaces: Vec<Interface>,
     /// Manifest `needs` in `oxi_init` parameter order. `None`: derived from the
@@ -269,6 +272,7 @@ impl Default for CompileOptions {
             instrument_fuel: false,
             reuse_locals: true,
             pipeline: Pipeline::V2,
+            record_origins: false,
         }
     }
 }

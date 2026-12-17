@@ -73,6 +73,8 @@ pub struct Options {
     pub isolates: Vec<String>,
     /// The switches of the 8.IR2 differential harness (the async split, L-1); the defaults are production.
     pub flags: LowerFlags,
+    /// Record the IR origins of the emitted code in `CompileOutput::ir_origins` (8.IR2 S6; off by default, one more pass).
+    pub record_origins: bool,
 }
 
 impl Default for Options {
@@ -95,6 +97,7 @@ impl Default for Options {
             facts: default_facts(),
             isolates: Vec::new(),
             flags: LowerFlags::default(),
+            record_origins: false,
         }
     }
 }
@@ -132,6 +135,20 @@ impl Default for LowerFlags {
         };
         LowerFlags { async_split, l1: std::env::var("OXI_L1").as_deref() != Ok("0") }
     }
+}
+
+/// The verification level of the compiler's own output (stage 8.IR2 S6, spec 11): the Ownership verifier with the extended
+/// checks as errors is mandatory in debug builds, in every test and gate run, and wherever `OXI_OWNERSHIP` is set to
+/// anything but `0` (the same switch as the optimiser's recheck, `opt.rs`); a release compile skips it unless asked,
+/// because it costs compile time (PG-8, `docs/stages/8.IR2/implementation-s6.md`). `OXI_OWNERSHIP=0` turns it off in a debug
+/// build too (used to measure release behaviour).
+pub fn ownership_level() -> ir::VerifyLevel {
+    let on = match std::env::var("OXI_OWNERSHIP").as_deref() {
+        Ok("0") => false,
+        Ok(_) => true,
+        Err(_) => cfg!(debug_assertions),
+    };
+    if on { ir::VerifyLevel::OwnershipStrict } else { ir::VerifyLevel::Core }
 }
 
 /// The result of the whole pipeline.
@@ -1093,7 +1110,7 @@ fn compile_checked_one(ck: &mut Checked, src: &str, interfaces: &[Interface], op
     // the Ownership verifier is mandatory on the compiler's own output (stage 8.IR2 S6, spec 11): the extended checks
     // (O-1 on every use, O-2, O-4/O-4b, V-ATTR-3) are errors too, except in the split-generated poll and cancel bodies
     // (spec 5.3). The code generator re-verifies at `Core` only, so the model runs once.
-    let errs = ir::host::verify_with_interfaces(&module, ir::VerifyOptions { level: ir::VerifyLevel::OwnershipStrict, ..vopts }, interfaces);
+    let errs = ir::host::verify_with_interfaces(&module, ir::VerifyOptions { level: crate::driver::ownership_level(), ..vopts }, interfaces);
     if !errs.is_empty() {
         return Err(Diagnostics(
             errs.iter()
@@ -1129,6 +1146,7 @@ fn compile_checked_one(ck: &mut Checked, src: &str, interfaces: &[Interface], op
         instrument_fuel: opts.instrument_fuel,
         reuse_locals: opts.reuse_locals,
         pipeline: opts.pipeline,
+        record_origins: opts.record_origins,
         custom_runtime: opts.custom_runtime.clone(),
         ..oxiscript_wasm::CompileOptions::default()
     };

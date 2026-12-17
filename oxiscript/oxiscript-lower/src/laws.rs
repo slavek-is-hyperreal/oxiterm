@@ -347,7 +347,7 @@ pub fn compile_laws_program(
     // the Ownership verifier is mandatory on the compiler's own output (stage 8.IR2 S6, spec 11): the extended checks
     // (O-1 on every use, O-2, O-4/O-4b, V-ATTR-3) are errors too, except in the split-generated poll and cancel bodies
     // (spec 5.3). The code generator re-verifies at `Core` only, so the model runs once.
-    let errs = ir::host::verify_with_interfaces(&module, ir::VerifyOptions { level: ir::VerifyLevel::OwnershipStrict, ..vopts }, interfaces);
+    let errs = ir::host::verify_with_interfaces(&module, ir::VerifyOptions { level: crate::driver::ownership_level(), ..vopts }, interfaces);
     if !errs.is_empty() {
         return Err(Diagnostics(
             errs.iter()

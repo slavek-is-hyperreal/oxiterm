@@ -10,6 +10,7 @@
 //!
 //! * `OXI_IR2_DIFF_OUT=<file>`: write the manifest there, with the full matrix (otherwise a reduced matrix runs, opt 0 and 1 on the device target, and the test only checks that every module
 //!   round-trips through the text form, SG-8, and that nothing panics).
+//! * `OXI_IR2_ORIGINS=1`: record the IR origins of every compilation and check that they tile the bodies (S6).
 //! * `OXI_IR2_DIFF_BASE=<file>`: compare against a manifest written by the compiler before the change; every line
 //!   must be identical.
 //!
@@ -190,7 +191,7 @@ fn ir2_diff_corpus() {
                     if !full && (tn != "device" || fuel || !reuse) {
                         continue;
                     }
-                    let o = Options { runtime: RuntimeMode::Linked, lower_all, opt_level: opt, target, instrument_fuel: fuel, reuse_locals: reuse, pipeline, ..Options::default() };
+                    let o = Options { record_origins: std::env::var_os("OXI_IR2_ORIGINS").is_some(), runtime: RuntimeMode::Linked, lower_all, opt_level: opt, target, instrument_fuel: fuel, reuse_locals: reuse, pipeline, ..Options::default() };
                     let key = format!("{name}|{opt}|{tn}|{}{}", if fuel { "metered" } else { "plain" }, if reuse { "" } else { "|noreuse" });
                     let (res, reps) = if alpha_out.is_some() {
                         oxiscript_wasm::alpha::collect(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compile_program("main", &src, &mut loader(), &ifaces, &o))))

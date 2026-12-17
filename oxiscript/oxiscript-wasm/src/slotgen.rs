@@ -243,8 +243,9 @@ fn attempt<'a>(
             return Err(internal(f, format!("slotcheck: {e}")));
         }
     }
-    let (func, n, origins) = body.finish_emitted(&f.name);
-    cx.pending_origins = Some(origins);
+    let rec = cx.opts.record_origins;
+    let (func, n, origins) = body.finish_emitted(&f.name, rec);
+    cx.pending_origins = origins;
     Ok(Some((func, n)))
 }
 

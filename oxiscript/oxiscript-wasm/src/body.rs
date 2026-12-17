@@ -350,13 +350,11 @@ impl Body {
     }
 
     /// Finish an emitting body: the function and its number of declared locals.
-    pub(crate) fn finish_emitted(mut self, name: &str) -> (Function, usize, crate::origin::FuncOrigins) {
+    pub(crate) fn finish_emitted(mut self, name: &str, record: bool) -> (Function, usize, Option<crate::origin::FuncOrigins>) {
         let n = self.locals.len();
         let raw = std::mem::take(&mut self.origins);
-        let o = {
-            self.s().end();
-            crate::origin::tile(name, &raw, &self.code)
-        };
+        self.s().end();
+        let o = record.then(|| crate::origin::tile(name, &raw, &self.code));
         (self.finish_no_end(), n, o)
     }
 

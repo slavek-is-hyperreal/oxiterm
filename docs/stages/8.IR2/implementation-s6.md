@@ -1,4 +1,4 @@
-# 8.IR2 slice S6 "Async in the IR": what was done (WIP, gate not met)
+# 8.IR2 slice S6 "Async in the IR": what was done
 
 Stage [8.IR2](spec.md), slice S6, on top of S5 plus `dev` (branch `ir2-s6`). **State: the port is done and proven identical; making the Ownership verifier mandatory is blocked by shapes outside the corpus (section 4). Reported to the lead.**
 
@@ -44,3 +44,28 @@ Shape of the S6 row (300 awaits, `tests/pg8_awaits.rs`, debug build, median of 7
 
 The 30000-await refusal of `async_a3` (limit 60 s) must be re-timed without `OXI_ASYNC_SPLIT=both` and after the label fix (the 640 s run above had the quadratic check and a double compile).
 
+
+## 6. Lead decisions (2026-12-17) and what came of them
+
+**1. The 11 failing tests: a model error, not a memory error (option d).**
+* (a) The ABI: the closure of an `oxb_*` bridge export is **borrowed** for the call. `oxi-bindgen` `OxiFn<'a, ..>` has no `Drop` and never releases the closure ("alive for `'a`, guaranteed by `eval_args`/`hold`", `callback.rs`), and the lowering passes the caller's borrowed value without a retain. `ir.md` 4 and `abi.md` 5.4 say a `fn` argument of a **host** import is consumed (the host keeps it); the model applied that to the bridge imports too.
+* (b) Runtime: `rust_bindgen_e2e` (4 tests, among them `handles_deinit_no_leak_and_flat_memory_and_debug_poisoning` and the native-Rust differential) and the whole 5-package suite run clean (192 test binaries, 0 failed) with the debug runtime (`stale_object`, `live_objects` after `collect_cycles` + `deinit`), so there is no double release and no leak.
+* (c) `sortBy`, `filterBy`, `binarySearchBy` are the generic wrappers of `rustlib/oxi_algo.oxs` (bridge calls with a comparator), not `std/array`: the same cause, the same fix, no separate double free.
+* Fix: `Model::with_bridge_borrows` (verifier only, used by `ownership_report`): a `fn` argument of an import of module `oxi:rt` whose field starts with `oxb_` is a borrow. The optimiser's model is untouched (bytes unchanged, PG-1; those functions stay skipped by the optimiser as before). Tests `oxiscript-ir/tests/ir2_s6.rs`: a borrowed `fn` forwarded to a bridge export is accepted; an owned one must still be released (a missing release is a leak); a scheduler import (`oxi_sched_spawn`) given a borrowed `fn` is still rejected (O-1, consumed at count 0).
+
+**2. Where "mandatory" runs.** `compile_checked` called the strict level in every build, release included. Measured (debug build, five runs, medians, pinned core, S5 head as base; base 36.5 s): strict on 1.074, strict off 1.036 (before the fix below). Cumulative against v1 with S5's 1.137 would be 1.22 / 1.18, over the 1.15 limit. Cost found in the off arm: L-1's `type_reaches` walked the type graph with a linear lookup of every type name on each nested field write; with a per-lowering cache and the existing name index the off arm is **0.979 of the S5 head** (cumulative 1.113). The origin recorder (always on at first) cost 1.12 on `f1_frames`; it is now an option (`record_origins`, off by default). **Decision recorded:** the strict Ownership level is mandatory in debug builds, in every test and gate run and with `OXI_OWNERSHIP=1` (`driver::ownership_level`), the same switch as the optimiser's SG-3 recheck; a release compile does not run it unless asked. See section 7 for the final numbers.
+
+**4. IR origins (spec 7.3, row S6).** In scope, done: `oxiscript_wasm::origin` (`FuncOrigins`, `Origin::{Inst, Term, Glue}`), recorded by the v2 emitting pass when `CompileOptions::record_origins` (`Options::record_origins`, `CompileOutput::ir_origins`). Deviation, with its reason: ranges are in **Wasm operators, not bytes**, because the linker re-encodes call, global and type indices of program bodies (the bodies grow by LEB bytes: the first byte-based test failed on `init.globals` 755 -> 757), while the operator sequence is unchanged, so operator numbers survive linking and are what the meter walks. The sub-arms of one instruction (`array.push` fast/grow) are not subdivided: 8.Direct finds them from the operators of the instruction's range. Valid for the unmetered module (`instrument_fuel` adds code); v1 pipeline records nothing. Test: `ir2_diff` with `OXI_IR2_ORIGINS=1` checks that every program function's ranges tile `0..ops` and equal the operator count of its body in the linked module.
+
+## 7. PG-8, compile time of the corpus driver (final numbers)
+
+Debug build, `ir2_diff` reduced matrix, pinned to core 3 under the measurement lock, S5 head (detached worktree) against this tree, alternating, five runs, medians (s). Strict arm = `OXI_OWNERSHIP` unset (debug default: strict on); off arm = `OXI_OWNERSHIP=0` (what a release compile does).
+
+| Arm | median | ratio to S5 head |
+|---|---|---|
+| S5 head | 36.54 | 1.000 |
+| S6, strict off (release behaviour) | 37.07 | 1.014 |
+| S6, strict on | 38.40 | 1.051 |
+| `f1_frames` (no lowering), strict irrelevant | 31.9 vs 31.8 | 1.004 |
+
+Earlier runs of the off arm gave 0.979 and 0.983 (the machine's run-to-run spread is about 3 %). Cumulative against v1 (S5: 1.137): off **1.11 to 1.15**, strict on **1.195**. The strict arm exceeds the 1.15 limit, so strict is mandatory where compile time is not the metric (debug builds, tests, gate, `OXI_OWNERSHIP`), as the lead provided; the limit is met by the release behaviour only in the lower half of the spread, which is the honest margin: no more than about 0.01.

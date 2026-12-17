@@ -80,6 +80,8 @@ pub(crate) struct Lw<'c, 'a> {
     pub async_park_import: bool,
     /// The 8.IR2 S6 switches (the async split, lowering change L-1).
     pub flags: crate::driver::LowerFlags,
+    /// `place::type_reaches` answers (L-1)
+    pub reach_cache: HashMap<(String, String), bool>,
 }
 
 pub(crate) fn sanitize(s: &str) -> String {
@@ -186,6 +188,7 @@ impl<'c, 'a> Lw<'c, 'a> {
             async_bodies: Vec::new(),
             async_park_import: false,
             flags: crate::driver::LowerFlags::default(),
+            reach_cache: HashMap::new(),
         }
     }
 

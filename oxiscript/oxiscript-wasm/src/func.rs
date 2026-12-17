@@ -400,14 +400,14 @@ impl<'c, 'a> FnGen<'c, 'a> {
             for (ix, inst) in f.blocks[cur].insts.iter().enumerate() {
                 let start = self.b.code_len();
                 self.inst(inst)?;
-                if self.b.is_emit() {
+                if self.b.is_emit() && self.cx.opts.record_origins {
                     let end = self.b.code_len();
                     self.b.origins.push((start, end, crate::origin::Origin::Inst { block: cur as u32, index: ix as u32 }));
                 }
             }
             let tstart = self.b.code_len();
             let next = self.term(cur)?;
-            if self.b.is_emit() {
+            if self.b.is_emit() && self.cx.opts.record_origins {
                 let end = self.b.code_len();
                 self.b.origins.push((tstart, end, crate::origin::Origin::Term { block: cur as u32 }));
             }

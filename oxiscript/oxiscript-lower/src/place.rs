@@ -136,34 +136,49 @@ impl<'l, 'c, 'a> Fx<'l, 'c, 'a> {
     }
 
     /// Can a value of IR type `from` reach (through fields, elements, captures) an object of the type named `to`? A `fn`
-    /// reaches everything (as in the effect table's type graph).
-    fn type_reaches(&self, from: &It, to: &str) -> bool {
-        let types = &self.lw.out.types;
-        let mut stack: Vec<&It> = vec![from];
-        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
-        while let Some(t) = stack.pop() {
-            match t {
-                It::Fn(_) => return true,
-                It::Array(e) => stack.push(e),
-                It::Opt(i) => stack.push(i),
-                It::Ref(n) => {
-                    if n == to {
-                        return true;
-                    }
-                    if !seen.insert(n.as_str()) {
-                        continue;
-                    }
-                    match types.iter().find(|d| &d.name == n).map(|d| &d.kind) {
-                        Some(oxiscript_ir::TypeKind::Struct { fields }) => stack.extend(fields.iter().map(|f| &f.ty)),
-                        Some(oxiscript_ir::TypeKind::Closure { .. }) => return true,
-                        Some(oxiscript_ir::TypeKind::Union { variants }) => stack.extend(variants.iter().flat_map(|v| v.fields.iter().map(|f| &f.ty))),
-                        None => return true,
-                    }
-                }
-                _ => {}
-            }
+    /// reaches everything (as in the effect table's type graph). Cached per (type, target) in the lowering.
+    fn type_reaches(&mut self, from: &It, to: &str) -> bool {
+        let key = (format!("{from:?}"), to.to_string());
+        if let Some(&r) = self.lw.reach_cache.get(&key) {
+            return r;
         }
-        false
+        let r = {
+            let (types, idx) = (&self.lw.out.types, &self.lw.type_idx);
+            let mut stack: Vec<&It> = vec![from];
+            let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+            let mut found = false;
+            while let Some(t) = stack.pop() {
+                match t {
+                    It::Fn(_) => {
+                        found = true;
+                        break;
+                    }
+                    It::Array(e) => stack.push(e),
+                    It::Opt(i) => stack.push(i),
+                    It::Ref(n) => {
+                        if n == to {
+                            found = true;
+                            break;
+                        }
+                        if !seen.insert(n.as_str()) {
+                            continue;
+                        }
+                        match idx.get(n).and_then(|&i| types.get(i)).map(|d| &d.kind) {
+                            Some(oxiscript_ir::TypeKind::Struct { fields }) => stack.extend(fields.iter().map(|f| &f.ty)),
+                            Some(oxiscript_ir::TypeKind::Closure { .. }) | None => {
+                                found = true;
+                                break;
+                            }
+                            Some(oxiscript_ir::TypeKind::Union { variants }) => stack.extend(variants.iter().flat_map(|v| v.fields.iter().map(|f| &f.ty))),
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            found
+        };
+        self.lw.reach_cache.insert(key, r);
+        r
     }
 
     fn parent_write(&mut self, p: &Parent) -> Option<ValueId> {
