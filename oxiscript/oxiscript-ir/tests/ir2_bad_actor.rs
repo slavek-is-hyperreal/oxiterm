@@ -286,11 +286,11 @@ fn ba_ir2_04_loop_forest_matches_natural_loops() {
     for _ in 0..3000 {
         let n = 2 + rnd(10);
         let mut succs: Vec<Vec<usize>> = vec![Vec::new(); n];
-        for b in 0..n {
+        for ss in &mut succs {
             for _ in 0..1 + rnd(2) {
                 let s = rnd(n);
-                if s != 0 && !succs[b].contains(&s) {
-                    succs[b].push(s);
+                if s != 0 && !ss.contains(&s) {
+                    ss.push(s);
                 }
             }
         }
