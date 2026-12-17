@@ -165,30 +165,82 @@ struct Verifier<'a> {
 }
 
 /// What F-6 needs about the function being verified (only built when it has an `inbounds` fact): the `refine` roots,
-/// the natural loops, what each block may resize, and the summaries of the callees.
+/// the loop-nesting forest with what each loop may resize, what the whole function may resize, and, per block, the
+/// positions of the instructions that resize every array or arrays of one type. Every staleness query is then a
+/// lookup (BA-IR2-04: walking the instructions or the blocks at every use was quadratic).
 struct FactEnv {
     roots: HashMap<ValueId, ValueId>,
-    loops: Vec<Vec<bool>>,
-    block_resz: Vec<Resz>,
-    reach: Vec<bool>,
-    calls: std::rc::Rc<HashMap<String, Resz>>,
+    forest: bounds::LoopForest,
+    loop_resz: Vec<Resz>,
+    fn_resz: Resz,
+    pos_all: Vec<Vec<usize>>,
+    pos_key: Vec<HashMap<String, Vec<usize>>>,
 }
 
 impl FactEnv {
+    fn new(f: &Func, reach: &[bool], forest: bounds::LoopForest, calls: &HashMap<String, Resz>) -> FactEnv {
+        let n = f.blocks.len();
+        let mut pos_all: Vec<Vec<usize>> = vec![Vec::new(); n];
+        let mut pos_key: Vec<HashMap<String, Vec<usize>>> = vec![HashMap::new(); n];
+        let mut loop_resz = vec![Resz::default(); forest.header.len()];
+        let mut fn_resz = Resz::default();
+        for (bi, b) in f.blocks.iter().enumerate() {
+            let mut r = Resz::default();
+            for (ii, i) in b.insts.iter().enumerate() {
+                let o = op_resz(f, &i.op, calls);
+                if o.all {
+                    pos_all[bi].push(ii);
+                    r.all = true;
+                }
+                for t in o.tys {
+                    pos_key[bi].entry(t.clone()).or_default().push(ii);
+                    r.tys.insert(t);
+                }
+            }
+            if matches!(b.term, Terminator::Await { .. }) {
+                r.all = true;
+            }
+            if !reach[bi] {
+                continue;
+            }
+            fn_resz.all |= r.all;
+            fn_resz.tys.extend(r.tys.iter().cloned());
+            if let Some(l) = forest.inner[bi] {
+                loop_resz[l].all |= r.all;
+                loop_resz[l].tys.extend(r.tys);
+            }
+        }
+        // children first (a parent has a larger number)
+        for l in 0..loop_resz.len() {
+            if let Some(p) = forest.parent[l] {
+                let c = loop_resz[l].clone();
+                loop_resz[p].all |= c.all;
+                loop_resz[p].tys.extend(c.tys);
+            }
+        }
+        FactEnv { roots: bounds::refine_map(f), forest, loop_resz, fn_resz, pos_all, pos_key }
+    }
+
     /// Can the array type `key` have been resized on a path from the definition `d` to the use `u` (F-6, spec 6.3)?
     /// Same block: the instructions between. Otherwise the innermost loop that contains both, or the whole function.
-    fn stale(&self, f: &Func, d: (usize, i64), u: (usize, i64), key: &str) -> bool {
+    fn stale(&self, d: (usize, i64), u: (usize, i64), key: &str) -> bool {
         if d.0 == u.0 {
             if d.1 >= u.1 {
                 return true;
             }
-            let b = &f.blocks[d.0];
             let lo = usize::try_from(d.1 + 1).unwrap_or(0);
-            let hi = usize::try_from(u.1).unwrap_or(0).min(b.insts.len());
-            return b.insts.get(lo..hi).unwrap_or(&[]).iter().any(|i| op_resz(f, &i.op, &self.calls).hits(key));
+            let hi = usize::try_from(u.1).unwrap_or(0);
+            let within = |ps: &[usize]| {
+                let k = ps.partition_point(|&p| p < lo);
+                ps.get(k).is_some_and(|&p| p < hi)
+            };
+            return self.pos_all.get(d.0).is_some_and(|ps| within(ps)) || self.pos_key.get(d.0).and_then(|m| m.get(key)).is_some_and(|ps| within(ps));
         }
-        let region = self.loops.iter().filter(|l| l[d.0] && l[u.0]).min_by_key(|l| l.iter().filter(|x| **x).count());
-        (0..self.block_resz.len()).any(|b| self.reach[b] && region.is_none_or(|l| l[b]) && self.block_resz[b].hits(key))
+        let inner = |b: usize| self.forest.inner.get(b).copied().flatten();
+        match self.forest.common(inner(d.0), inner(u.0)) {
+            Some(l) => self.loop_resz[l].hits(key),
+            None => self.fn_resz.hits(key),
+        }
     }
 }
 
@@ -1020,23 +1072,8 @@ impl<'a> Verifier<'a> {
                 || f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(&i.op, Op::AssertFact { facts, .. } | Op::Refine { facts, .. } if facts.0.iter().any(|x| matches!(x, Fact::InBounds(_))))));
         let env: Option<FactEnv> = has_bounds.then(|| {
             let calls = self.calls.get_or_insert_with(|| std::rc::Rc::new(bounds::module_resz(self.m))).clone();
-            let block_resz = f
-                .blocks
-                .iter()
-                .map(|b| {
-                    let mut r = Resz::default();
-                    for i in &b.insts {
-                        let o = op_resz(f, &i.op, &calls);
-                        r.all |= o.all;
-                        r.tys.extend(o.tys);
-                    }
-                    if matches!(b.term, Terminator::Await { .. }) {
-                        r.all = true;
-                    }
-                    r
-                })
-                .collect();
-            FactEnv { roots: bounds::refine_map(f), loops: bounds::natural_loops(&succs, &reach, &dominates), block_resz, reach: reach.clone(), calls }
+            let forest = bounds::loop_forest(&succs, &reach, &dominates, &tin);
+            FactEnv::new(f, &reach, forest, &calls)
         });
         if has_facts {
             // J1b: the values a refined block parameter's facts name are defined strictly before its block
@@ -1239,7 +1276,7 @@ impl<'a> Verifier<'a> {
             let key = bounds::array_key(f.ty(*a));
             // carried: restated, the array may have been resized since
             if carried.contains(fact) {
-                if is_arr && env.stale(f, def[val.0 as usize], here, &key) {
+                if is_arr && env.stale(def[val.0 as usize], here, &key) {
                     bad.push(("F-6", format!("block `{}`: `{}` of `refine %{}` may be stale: the array can be resized since the fact was established", f.blocks[bi].label, text(fact), f.value(val).name)));
                 }
                 continue;
@@ -1252,7 +1289,7 @@ impl<'a> Verifier<'a> {
                     let Fact::Lt(FactOperand::Val(n)) = x else { continue };
                     let Some(snap) = snapshot_of(f, *n, a_root, def, env) else { continue };
                     verdict = match snap {
-                        Some(d) if is_arr && env.stale(f, d, here, &key) => Some(("F-6", "the length snapshot may be stale: the array can be resized between the snapshot and here")),
+                        Some(d) if is_arr && env.stale(d, here, &key) => Some(("F-6", "the length snapshot may be stale: the array can be resized between the snapshot and here")),
                         _ => None,
                     };
                     if verdict.is_none() {
@@ -1287,7 +1324,7 @@ impl<'a> Verifier<'a> {
                 if bounds::root(&env.roots, *a2) != ar || !matches!(f.ty(arr).base(), Ty::Array(_)) {
                     continue;
                 }
-                if env.stale(f, def[idx.0 as usize], (bi, ii as i64), &bounds::array_key(f.ty(arr))) {
+                if env.stale(def[idx.0 as usize], (bi, ii as i64), &bounds::array_key(f.ty(arr))) {
                     self.er("F-6", format!("block `{}`: use of the `inbounds` fact of %{} on an access to the same array may be stale (a resize can happen since the fact was established)", f.blocks[bi].label, f.value(idx).name));
                 }
             }

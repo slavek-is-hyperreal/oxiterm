@@ -207,3 +207,210 @@ fn ba_ir2_03_the_bounds_producer_has_a_work_budget_per_function() {
     assert!(st.bounds_candidates >= 1 && st.bounds_candidates <= (BOUNDS_WORK_BUDGET / size).max(1), "{st:?} size {size}");
     assert!(verify(&m).is_empty(), "{:#?}", verify(&m));
 }
+
+/// One `inbounds` fact used `n` times in one block, with a push of another array type between the uses.
+fn many_uses_one_block(n: usize) -> String {
+    let mut s = String::from(
+        "func @g(%a: [i32], %b: [i64]) -> void {\nentry:\n  %z: i32 = const 0\n  %e: i64 = const 1\n  %n: i32 = array.len %a\n  %c: bool = lt %z, %n\n  br_if %c, body(), out()\nbody:\n  %r: i32!{lt(%n), ge(0), inbounds(%a)} = refine %z {lt(%n), ge(0), inbounds(%a)}\n",
+    );
+    for k in 0..n {
+        s.push_str(&format!("  %g{k}: i32 = array.get %a, %r\n  array.push %b, %e\n"));
+    }
+    s.push_str("  ret\nout:\n  ret\n}\n");
+    f(&s)
+}
+
+/// One `inbounds` fact used once in each of `n` blocks of a loop body.
+fn many_uses_many_blocks(n: usize) -> String {
+    let mut s = String::from(
+        "func @g(%a: [i32], %b: [i64]) -> void {\nentry:\n  %z: i32 = const 0\n  %e: i64 = const 1\n  %n: i32 = array.len %a\n  %c: bool = lt %z, %n\n  br_if %c, body(), out()\nbody:\n  %r: i32!{lt(%n), ge(0), inbounds(%a)} = refine %z {lt(%n), ge(0), inbounds(%a)}\n  br u0()\n",
+    );
+    for k in 0..n {
+        s.push_str(&format!("u{k}:\n  %g{k}: i32 = array.get %a, %r\n  array.push %b, %e\n  br u{}()\n", k + 1));
+    }
+    s.push_str(&format!("u{n}:\n  ret\nout:\n  ret\n}}\n"));
+    f(&s)
+}
+
+/// `n` empty loops one after the other, and one `inbounds` fact.
+fn many_loops_one_fact(n: usize) -> String {
+    let mut s = String::from(
+        "func @g(%a: [i32], %k: bool) -> void {\nentry:\n  %z: i32 = const 0\n  %n: i32 = array.len %a\n  %c: bool = lt %z, %n\n  br_if %c, body(), out()\nbody:\n  %r: i32!{lt(%n), ge(0), inbounds(%a)} = refine %z {lt(%n), ge(0), inbounds(%a)}\n  br l0()\n",
+    );
+    for k in 0..n {
+        s.push_str(&format!("l{k}:\n  %g{k}: i32 = array.get %a, %r\n  br_if %k, l{k}(), l{}()\n", k + 1));
+    }
+    s.push_str(&format!("l{n}:\n  ret\nout:\n  ret\n}}\n"));
+    f(&s)
+}
+
+fn timed(src: &str) -> std::time::Duration {
+        let m = parse_module(src).unwrap();
+    let t = std::time::Instant::now();
+    let e = verify(&m);
+    let d = t.elapsed();
+    assert!(e.is_empty(), "{:#?}", &e[..e.len().min(3)]);
+    d
+}
+
+#[test]
+fn ba_ir2_04_f6_staleness_is_linear() {
+    // each shape took quadratic time (release build, 4000 uses in one block: 1.7 s, 30 000: minutes); now linear
+    // (30 000: under 0.1 s). Generous bounds for debug builds.
+    for (name, src) in [("one block", many_uses_one_block(8000)), ("many blocks", many_uses_many_blocks(8000)), ("many loops", many_loops_one_fact(8000))] {
+        let d = timed(&src);
+        assert!(d < std::time::Duration::from_secs(5), "{name}: verify took {d:?}");
+    }
+    // a long `refine` chain with a use of every link
+    let mut s = String::from("func @g(%a: [i32]) -> void {\nentry:\n  %z: i32 = const 0\n  %n: i32 = array.len %a\n  %c: bool = lt %z, %n\n  br_if %c, body(), out()\nbody:\n  %r0: i32!{lt(%n), ge(0), inbounds(%a)} = refine %z {lt(%n), ge(0), inbounds(%a)}\n");
+    for k in 1..8000 {
+        s.push_str(&format!("  %r{k}: i32!{{lt(%n), ge(0), inbounds(%a)}} = refine %r{} {{lt(%n), ge(0), inbounds(%a)}}\n  %g{k}: i32 = array.get %a, %r{k}\n", k - 1));
+    }
+    s.push_str("  ret\nout:\n  ret\n}\n");
+    let d = timed(&f(&s));
+    assert!(d < std::time::Duration::from_secs(5), "refine chain: verify took {d:?}");
+}
+
+/// The loop forest gives, for every pair of blocks, the innermost natural loop containing both: compared with the
+/// direct definition (a block set per header, the smallest containing both) on random reducible CFGs.
+#[test]
+fn ba_ir2_04_loop_forest_matches_natural_loops() {
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut rnd = |m: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % m as u64) as usize
+    };
+    let mut checked = 0;
+    for _ in 0..3000 {
+        let n = 2 + rnd(10);
+        let mut succs: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for b in 0..n {
+            for _ in 0..1 + rnd(2) {
+                let s = rnd(n);
+                if s != 0 && !succs[b].contains(&s) {
+                    succs[b].push(s);
+                }
+            }
+        }
+        // reachability and dominators by iteration
+        let mut reach = vec![false; n];
+        let mut st = vec![0];
+        while let Some(b) = st.pop() {
+            if !reach[b] {
+                reach[b] = true;
+                st.extend(succs[b].iter().copied());
+            }
+        }
+        let full: u32 = (1u32 << n) - 1;
+        let mut dom = vec![full; n];
+        dom[0] = 1;
+        loop {
+            let mut ch = false;
+            for b in 1..n {
+                if !reach[b] {
+                    continue;
+                }
+                let mut d = full;
+                for p in 0..n {
+                    if reach[p] && succs[p].contains(&b) {
+                        d &= dom[p];
+                    }
+                }
+                d |= 1 << b;
+                if d != dom[b] {
+                    dom[b] = d;
+                    ch = true;
+                }
+            }
+            if !ch {
+                break;
+            }
+        }
+        let dominates = |a: usize, b: usize| reach[a] && reach[b] && dom[b] & (1 << a) != 0;
+        let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (b, ss) in succs.iter().enumerate() {
+            for &s in ss {
+                preds[s].push(b);
+            }
+        }
+        // the direct definition: per header, the blocks that reach a latch without passing the header
+        let mut loops: Vec<Vec<bool>> = Vec::new();
+        for h in 0..n {
+            let latches: Vec<usize> = (0..n).filter(|&b| reach[b] && succs[b].contains(&h) && dominates(h, b)).collect();
+            if latches.is_empty() {
+                continue;
+            }
+            let mut set = vec![false; n];
+            set[h] = true;
+            let mut w = latches.clone();
+            while let Some(x) = w.pop() {
+                if set[x] {
+                    continue;
+                }
+                set[x] = true;
+                w.extend(preds[x].iter().copied().filter(|&p| reach[p]));
+            }
+            loops.push(set);
+        }
+        // skip irreducible graphs: reducible iff the reachable graph without its back edges (to a dominator) is acyclic
+        let mut indeg = vec![0usize; n];
+        for b in 0..n {
+            for &t in &succs[b] {
+                if reach[b] && !dominates(t, b) {
+                    indeg[t] += 1;
+                }
+            }
+        }
+        let mut q: Vec<usize> = (0..n).filter(|&b| reach[b] && indeg[b] == 0).collect();
+        let mut seen = 0;
+        while let Some(b) = q.pop() {
+            seen += 1;
+            for &t in &succs[b] {
+                if !dominates(t, b) {
+                    indeg[t] -= 1;
+                    if indeg[t] == 0 {
+                        q.push(t);
+                    }
+                }
+            }
+        }
+        let irreducible = seen != reach.iter().filter(|r| **r).count();
+        if irreducible {
+            continue;
+        }
+        // dominator-tree preorder: the number of dominators is a depth; order by it
+        let pre: Vec<usize> = (0..n).map(|b| dom[b].count_ones() as usize).collect();
+        let lf = oxiscript_ir::bounds::loop_forest(&succs, &reach, &dominates, &pre);
+        for a in 0..n {
+            for b in 0..n {
+                let want = loops.iter().filter(|l| l[a] && l[b]).min_by_key(|l| l.iter().filter(|x| **x).count());
+                let got = lf.common(lf.inner[a], lf.inner[b]);
+                match (want, got) {
+                    (None, None) => {}
+                    (Some(w), Some(g)) => {
+                        let h = lf.header[g];
+                        assert!(w[h] && (0..n).filter(|&x| w[x]).all(|x| dominates(h, x)), "{succs:?} {a} {b}");
+                        let gs: Vec<bool> = (0..n)
+                            .map(|x| {
+                                let mut l = lf.inner[x];
+                                while let Some(k) = l {
+                                    if k == g {
+                                        return true;
+                                    }
+                                    l = lf.parent[k];
+                                }
+                                false
+                            })
+                            .collect();
+                        assert_eq!(&gs, w, "{succs:?} {a} {b}");
+                    }
+                    _ => panic!("{succs:?} {a} {b}: {:?} {:?}", want.is_some(), got),
+                }
+            }
+        }
+        checked += 1;
+    }
+    assert!(checked > 500, "{checked}");
+}

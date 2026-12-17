@@ -102,69 +102,163 @@ pub fn module_resz(m: &Module) -> HashMap<String, Resz> {
     m.funcs.iter().zip(sums).map(|(f, s)| (f.name.clone(), s)).collect()
 }
 
-/// The operand of every `refine` result.
+/// The root of every `refine` result: the value it refines, seen through every `refine` in between (each chain
+/// resolved once, so a lookup is constant work; BA-IR2-04: walking the chain at every use was quadratic in a long
+/// chain with many uses). A malformed cyclic chain (only in IR the verifier rejects) stops after `len` steps.
 pub fn refine_map(f: &Func) -> HashMap<ValueId, ValueId> {
-    let mut m = HashMap::new();
+    let mut raw = HashMap::new();
     for b in &f.blocks {
         for i in &b.insts {
             if let (Op::Refine { val, .. }, Some(r)) = (&i.op, i.results.first()) {
-                m.insert(*r, *val);
+                raw.insert(*r, *val);
             }
         }
     }
-    m
+    let mut res: HashMap<ValueId, ValueId> = HashMap::with_capacity(raw.len());
+    let mut keys: Vec<ValueId> = raw.keys().copied().collect();
+    keys.sort_unstable();
+    let mut path: Vec<ValueId> = Vec::new();
+    for start in keys {
+        if res.contains_key(&start) {
+            continue;
+        }
+        path.clear();
+        let mut v = start;
+        loop {
+            if let Some(r) = res.get(&v) {
+                v = *r;
+                break;
+            }
+            match raw.get(&v) {
+                Some(x) if path.len() <= raw.len() => {
+                    path.push(v);
+                    v = *x;
+                }
+                _ => break,
+            }
+        }
+        for p in &path {
+            res.insert(*p, v);
+        }
+    }
+    res
 }
 
-/// A value seen through its `refine`s (bounded: a refine result is defined after its operand).
+/// A value seen through its `refine`s (one lookup in a map built by [`refine_map`]; bounded all the same).
 #[allow(clippy::implicit_hasher)]
 pub fn root(map: &HashMap<ValueId, ValueId>, mut v: ValueId) -> ValueId {
     for _ in 0..=map.len() {
         match map.get(&v) {
-            Some(x) => v = *x,
-            None => break,
+            Some(x) if *x != v => v = *x,
+            _ => break,
         }
     }
     v
 }
 
-/// Natural loops of a reducible CFG: for every header the blocks of its loop (all back edges to it merged).
-/// `dominates(a, b)`: block `a` dominates `b` (reachable blocks only).
-pub fn natural_loops(succs: &[Vec<usize>], reach: &[bool], dominates: &dyn Fn(usize, usize) -> bool) -> Vec<Vec<bool>> {
+/// The loop-nesting forest of a reducible CFG: the natural loops (all back edges to one header merged), each block's
+/// innermost loop, and each loop's parent. Loops are numbered inner first, so a parent has a larger number than its
+/// children. Built in near-linear time (headers processed innermost first, finished inner loops collapsed with a
+/// union-find), instead of a block set per loop (BA-IR2-04: `O(loops x blocks)` memory and time).
+#[derive(Clone, Debug, Default)]
+pub struct LoopForest {
+    /// The innermost loop containing each block (`None`: in no loop, or unreachable).
+    pub inner: Vec<Option<usize>>,
+    pub parent: Vec<Option<usize>>,
+    pub depth: Vec<usize>,
+    pub header: Vec<usize>,
+}
+
+impl LoopForest {
+    /// The innermost loop containing both loops (`None` = the whole function).
+    pub fn common(&self, a: Option<usize>, b: Option<usize>) -> Option<usize> {
+        let (mut a, mut b) = (a?, b?);
+        while self.depth[a] > self.depth[b] {
+            a = self.parent[a]?;
+        }
+        while self.depth[b] > self.depth[a] {
+            b = self.parent[b]?;
+        }
+        while a != b {
+            a = self.parent[a]?;
+            b = self.parent[b]?;
+        }
+        Some(a)
+    }
+}
+
+/// [`LoopForest`] of the reachable blocks. `dominates(a, b)`: block `a` dominates `b`; `dom_pre[b]`: the preorder
+/// number of `b` in the dominator tree (a header that dominates another comes first).
+pub fn loop_forest(succs: &[Vec<usize>], reach: &[bool], dominates: &dyn Fn(usize, usize) -> bool, dom_pre: &[usize]) -> LoopForest {
     let n = succs.len();
     let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut latches: Vec<Vec<usize>> = vec![Vec::new(); n];
     for (b, ss) in succs.iter().enumerate() {
-        for &s in ss {
-            preds[s].push(b);
-        }
-    }
-    let mut by_header: HashMap<usize, Vec<bool>> = HashMap::new();
-    for b in 0..n {
         if !reach[b] {
             continue;
         }
-        for &h in &succs[b] {
-            if !dominates(h, b) {
+        for &s in ss {
+            if s < n {
+                preds[s].push(b);
+                if reach[s] && dominates(s, b) {
+                    latches[s].push(b);
+                }
+            }
+        }
+    }
+    let mut headers: Vec<usize> = (0..n).filter(|&h| !latches[h].is_empty()).collect();
+    // innermost first: a dominated header comes later in the dominator-tree preorder
+    headers.sort_unstable_by_key(|&h| std::cmp::Reverse(dom_pre.get(h).copied().unwrap_or(0)));
+    let mut lf = LoopForest { inner: vec![None; n], ..LoopForest::default() };
+    // union-find over loops: the outermost loop found so far that contains a loop
+    let mut up: Vec<usize> = Vec::new();
+    let find = |up: &mut Vec<usize>, mut l: usize| -> usize {
+        let mut r = l;
+        while up[r] != r {
+            r = up[r];
+        }
+        while up[l] != r {
+            let nx = up[l];
+            up[l] = r;
+            l = nx;
+        }
+        r
+    };
+    for h in headers {
+        let id = lf.header.len();
+        lf.header.push(h);
+        lf.parent.push(None);
+        lf.depth.push(0);
+        up.push(id);
+        if lf.inner[h].is_none() {
+            lf.inner[h] = Some(id);
+        }
+        let mut work: Vec<usize> = latches[h].clone();
+        while let Some(x) = work.pop() {
+            if x == h {
                 continue;
             }
-            let set = by_header.entry(h).or_insert_with(|| vec![false; n]);
-            set[h] = true;
-            let mut work = vec![b];
-            while let Some(x) = work.pop() {
-                if set[x] {
-                    continue;
+            match lf.inner[x] {
+                None => {
+                    lf.inner[x] = Some(id);
+                    work.extend(preds[x].iter().copied().filter(|&p| reach[p]));
                 }
-                set[x] = true;
-                for &p in &preds[x] {
-                    if reach[p] {
-                        work.push(p);
+                Some(l) => {
+                    let r = find(&mut up, l);
+                    if r != id {
+                        lf.parent[r] = Some(id);
+                        up[r] = id;
+                        let rh = lf.header[r];
+                        work.extend(preds[rh].iter().copied().filter(|&p| reach[p]));
                     }
                 }
             }
         }
     }
-    let mut hs: Vec<usize> = by_header.keys().copied().collect();
-    hs.sort_unstable();
-    hs.into_iter().map(|h| by_header.remove(&h).unwrap_or_default()).collect()
+    for l in (0..lf.header.len()).rev() {
+        lf.depth[l] = lf.parent[l].map_or(0, |p| lf.depth[p] + 1);
+    }
+    lf
 }
 
 /// F-9: a trap-mode `add a, b` cannot overflow when `b` is the constant 0 or 1 and `a` carries `lt(n)` (`a < n`, and `n`
