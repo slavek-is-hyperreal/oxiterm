@@ -189,3 +189,25 @@ entry0:
     // 100 is not a fact of the constant 127: the verifier refuses it, so there is no module to compile
     assert!(!oxiscript_ir::verify(&parse_module(&format!("{HDR}{}", src("100"))).unwrap()).is_empty());
 }
+
+/// F-9 across widths: `lt(%n)` with `%n` an `i32` on an `i8` operand. Either the verifier refuses the fact (V-TYPE) or
+/// the overflow test stays; it must never be dropped for the `i8` `127 + 1`.
+#[test]
+fn a_bound_of_a_wider_type_does_not_remove_the_overflow_test() {
+    let src = "export func @f(%k: i32) -> i32 {
+entry0:
+  %x: i8 = const 127
+  %n: i32 = const 1000
+  %r: i8!{lt(%n)} = refine %x {lt(%n)}
+  %one: i8 = const 1
+  %y: i8 = add %r, %one
+  %z: i32 = const 0
+  ret %z
+}
+";
+    let m = parse_module(&format!("{HDR}{src}")).unwrap_or_else(|e| panic!("{e}"));
+    if oxiscript_ir::verify(&m).is_empty() {
+        assert_eq!(erasure_counts(&m).adds_unchecked, 0);
+        assert!(run(&m, 0).0.is_err(), "127 + 1 overflows an i8");
+    }
+}
