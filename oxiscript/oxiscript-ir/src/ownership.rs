@@ -32,6 +32,7 @@ pub(crate) struct Model<'a> {
     /// Only for the verifier (never the optimiser, whose decisions stay v1's): value -> object it was loaded from, for
     /// `getfield` of a `#final` field (rule O-4b). Empty = rule not applied.
     pub(crate) final_load: Vec<Option<ValueId>>,
+    bridge_borrows: bool,
 }
 
 pub(crate) fn managed(f: &Func, v: ValueId) -> bool {
@@ -110,7 +111,17 @@ impl<'a> Model<'a> {
             is_block_param_borrowed,
             ctx: EffectCtx { m, tg, func_ix, drops: Some(drops) },
             final_load: Vec::new(),
+            bridge_borrows: false,
         }
+    }
+
+    /// Verifier only (stage 8.IR2 S6): a `fn` argument of a linked-bridge import (`oxi:rt` `oxb_*`) is **borrowed** for the
+    /// call. The bridge's `OxiFn<'a>` never releases the closure (`oxi-bindgen` `callback.rs`: "alive for `'a`, guaranteed
+    /// by `eval_args`/`hold`"), unlike a host import, which keeps the closure (`ir.md` 4, `abi.md` 5.4). The optimiser's
+    /// model keeps v1's answer (every import consumes), so no optimisation decision changes.
+    pub(crate) fn with_bridge_borrows(mut self) -> Model<'a> {
+        self.bridge_borrows = true;
+        self
     }
 
     /// Apply rule O-4b of the verifier (`#final` chains are alive while their root is) to this model.
@@ -200,10 +211,12 @@ impl<'a> Model<'a> {
                             v.push(*a);
                         }
                     }
-                } else if self.m.import(callee).is_some() {
-                    for a in args {
-                        if matches!(self.f.ty(*a).base(), Ty::Fn(_)) {
-                            v.push(*a);
+                } else if let Some(imp) = self.m.import(callee) {
+                    if !(self.bridge_borrows && imp.module == "oxi:rt" && imp.field.starts_with("oxb_")) {
+                        for a in args {
+                            if matches!(self.f.ty(*a).base(), Ty::Fn(_)) {
+                                v.push(*a);
+                            }
                         }
                     }
                 } else {

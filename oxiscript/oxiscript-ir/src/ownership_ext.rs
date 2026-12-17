@@ -100,7 +100,7 @@ pub fn ownership_report_with(m: &Module, exempt: bool) -> OwnershipReport {
             continue;
         }
         rep.checked += 1;
-        let model = Model::with_drops(m, f, &tg, &cs.func_ix, &cs.drops).with_finals(&finals);
+        let model = Model::with_drops(m, f, &tg, &cs.func_ix, &cs.drops).with_finals(&finals).with_bridge_borrows();
         match model.entry_states() {
             Err(es) => {
                 for e in es {

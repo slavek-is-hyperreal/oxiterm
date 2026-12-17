@@ -92,7 +92,11 @@ pub(crate) fn gen_func<'a>(cx: &mut Cx<'a>, f: &'a Func) -> R<Function> {
             (func, declared)
         }
         crate::Pipeline::V2 => {
+            cx.pending_origins = None;
             let (func, declared) = crate::slotgen::gen_v2(cx, f, &lay)?;
+            if let Some(o) = cx.pending_origins.take() {
+                cx.origins.push(o);
+            }
             if crate::alpha::active() {
                 // the oracle: the same function through the v1 pipeline (nothing of it is emitted)
                 let (v1, _, cap) = gen_v1(cx, f, &lay)?;
@@ -393,10 +397,20 @@ impl<'c, 'a> FnGen<'c, 'a> {
             #[cfg(debug_assertions)]
             self.emitted.push(oxiscript_ir::BlockId(cur as u32));
             self.b.mark(E::BlockBegin(cur as u32));
-            for inst in &f.blocks[cur].insts {
+            for (ix, inst) in f.blocks[cur].insts.iter().enumerate() {
+                let start = self.b.code_len();
                 self.inst(inst)?;
+                if self.b.is_emit() {
+                    let end = self.b.code_len();
+                    self.b.origins.push((start, end, crate::origin::Origin::Inst { block: cur as u32, index: ix as u32 }));
+                }
             }
+            let tstart = self.b.code_len();
             let next = self.term(cur)?;
+            if self.b.is_emit() {
+                let end = self.b.code_len();
+                self.b.origins.push((tstart, end, crate::origin::Origin::Term { block: cur as u32 }));
+            }
             self.b.mark(E::BlockEnd);
             match next {
                 Some(z) if self.simple(z) => cur = z,

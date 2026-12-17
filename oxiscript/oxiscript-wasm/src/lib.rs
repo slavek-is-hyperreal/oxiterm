@@ -74,6 +74,7 @@ mod link;
 mod localalloc;
 pub mod meter;
 mod modlayout;
+pub mod origin;
 mod peephole;
 mod place;
 mod slotgen;
@@ -301,6 +302,8 @@ pub struct PlacementStats {
 pub struct Output {
     pub wasm: Vec<u8>,
     pub stats: Stats,
+    /// IR origins of the bytes of every program function (v2 pipeline), see [`origin`].
+    pub origins: Vec<origin::FuncOrigins>,
 }
 
 /// The exact Core Wasm feature set of ABI 1.0: MVP, multi-value, bulk memory,
@@ -551,6 +554,7 @@ fn compile_inner(m: &Module, opts: &CompileOptions) -> Result<Output, Diagnostic
         }
     }
     let placement = cx.placement;
+    let mut cx_origins = std::mem::take(&mut cx.origins);
     let raw_wasm = cx.assemble(static_end)?;
     let custom_export_names: Vec<&str> = opts
         .custom_runtime
@@ -577,6 +581,7 @@ fn compile_inner(m: &Module, opts: &CompileOptions) -> Result<Output, Diagnostic
     let bytes = wasm.len();
     Ok(Output {
         wasm,
+        origins: std::mem::take(&mut cx_origins),
         stats: Stats {
             functions,
             bytes,

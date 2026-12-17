@@ -27,6 +27,9 @@ pub(crate) const USER_GLOBAL_BASE: u32 = 9;
 
 pub(crate) struct Cx<'a> {
     pub placement: crate::PlacementStats,
+    /// IR origins of the emitted functions (8.IR2 S6) and those of the function being generated
+    pub origins: Vec<crate::origin::FuncOrigins>,
+    pub pending_origins: Option<crate::origin::FuncOrigins>,
     /// why the last function that fell back to emission with no placement did (recorder and tests only)
     pub fallback_reason: String,
     pub m: &'a Module,
@@ -140,6 +143,8 @@ impl<'a> Cx<'a> {
             .any(|a| a.name == "profile" && a.args.first().map(String::as_str) == Some("safety"));
         let mut cx = Cx {
             placement: crate::PlacementStats::default(),
+            origins: Vec::new(),
+            pending_origins: None,
             fallback_reason: String::new(),
             m,
             opts,

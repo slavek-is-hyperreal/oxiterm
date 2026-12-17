@@ -145,6 +145,8 @@ pub struct CompileOutput {
     pub instantiations: usize,
     /// Static retain/release numbers of the optimiser (all zero effect at `opt_level` 0).
     pub opt_stats: ir::opt::OptStats,
+    /// IR origins of the bytes of every program function of `wasm` before metering (`oxiscript_wasm::origin`, for 8.Direct).
+    pub ir_origins: Vec<oxiscript_wasm::origin::FuncOrigins>,
 }
 
 /// The default of [`Options::facts`] (see there).
@@ -1131,7 +1133,8 @@ fn compile_checked_one(ck: &mut Checked, src: &str, interfaces: &[Interface], op
         ..oxiscript_wasm::CompileOptions::default()
     };
     let mut notes = notes;
-    let mut wasm = oxiscript_wasm::compile(&module, &copts).map_err(|d| convert_wasm_at(&d, &origins))?;
+    let compiled = oxiscript_wasm::compile_with_stats(&module, &copts).map_err(|d| convert_wasm_at(&d, &origins))?;
+    let (mut wasm, ir_origins) = (compiled.wasm, compiled.origins);
     // The isolate entries of the module, one name per line (stage 8.4, D-64): the host numbers them by position.
     if let Some(a) = module.attrs.iter().find(|a| a.name == "isolates") {
         append_custom_section(&mut wasm, "oxi.isolates", a.args.join("\n").as_bytes());
@@ -1176,6 +1179,7 @@ fn compile_checked_one(ck: &mut Checked, src: &str, interfaces: &[Interface], op
         notes,
         instantiations,
         opt_stats,
+        ir_origins,
     })
 }
 

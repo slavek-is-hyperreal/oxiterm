@@ -123,6 +123,8 @@ pub(crate) struct Body {
     loose: Vec<usize>,
     /// which decision failed (for the recorder)
     pub(crate) why_broken: &'static str,
+    /// `Emit`: (start, end, origin) of every instruction and terminator emitted (8.IR2 S6, `origin.rs`)
+    pub(crate) origins: Vec<(usize, usize, crate::origin::Origin)>,
 }
 
 impl Body {
@@ -146,6 +148,7 @@ impl Body {
             broken: false,
             why_broken: "",
             loose: Vec::new(),
+            origins: Vec::new(),
         }
     }
 
@@ -177,6 +180,10 @@ impl Body {
         b.cursor = first_temp;
         b.tee_sites = tee_sites;
         b
+    }
+
+    pub(crate) fn is_emit(&self) -> bool {
+        self.mode == Mode::Emit
     }
 
     pub(crate) fn is_virtual(&self) -> bool {
@@ -333,15 +340,24 @@ impl Body {
 
     pub(crate) fn finish(mut self) -> Function {
         self.s().end();
+        self.finish_no_end()
+    }
+
+    fn finish_no_end(self) -> Function {
         let mut f = Function::new_with_locals_types(self.locals.iter().copied());
         f.raw(self.code.iter().copied());
         f
     }
 
     /// Finish an emitting body: the function and its number of declared locals.
-    pub(crate) fn finish_emitted(self) -> (Function, usize) {
+    pub(crate) fn finish_emitted(mut self, name: &str) -> (Function, usize, crate::origin::FuncOrigins) {
         let n = self.locals.len();
-        (self.finish(), n)
+        let raw = std::mem::take(&mut self.origins);
+        let o = {
+            self.s().end();
+            crate::origin::tile(name, &raw, &self.code)
+        };
+        (self.finish_no_end(), n, o)
     }
 
     // ---- memory ----

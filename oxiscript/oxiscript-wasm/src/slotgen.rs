@@ -243,7 +243,9 @@ fn attempt<'a>(
             return Err(internal(f, format!("slotcheck: {e}")));
         }
     }
-    Ok(Some(body.finish_emitted()))
+    let (func, n, origins) = body.finish_emitted(&f.name);
+    cx.pending_origins = Some(origins);
+    Ok(Some((func, n)))
 }
 
 pub(crate) fn gen_v2<'a>(cx: &mut Cx<'a>, f: &'a Func, lay: &Layout) -> R<(Function, usize)> {

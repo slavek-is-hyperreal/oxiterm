@@ -157,6 +157,8 @@ fn ir2_diff_corpus() {
     // slice S4: the Ownership level on every module (device, plain rows), the effect table against v1's predicates
     let own_out = std::env::var("OXI_IR2_OWN_OUT").ok();
     let (mut own_mods, mut own_checked, mut own_exempt, mut own_answers) = (0usize, 0usize, 0usize, 0u64);
+    // S6: the IR origins of the emitted bytes tile every program function body
+    let (mut org_funcs, mut org_ranges, mut org_bytes) = (0usize, 0usize, 0usize);
     let mut own_errors = [0usize; 2];
     // S6: the exempt functions by kind, and the async runtime functions that are checked since O-4b
     let (mut own_ex_poll, mut own_ex_cancel, mut own_thunks) = (0usize, 0usize, 0usize);
@@ -237,6 +239,35 @@ fn ir2_diff_corpus() {
                                     }
                                 }
                             }
+                            if tn == "device" && !fuel && reuse {
+                                // the origin records cover every byte of every program function body (spec 11, S6)
+                                let mut bodies: Vec<usize> = Vec::new();
+                                for p in wasmparser::Parser::new(0).parse_all(&c.wasm) {
+                                    if let Ok(wasmparser::Payload::CodeSectionEntry(b)) = p {
+                                        let mut ops = b.get_operators_reader().unwrap();
+                                        let mut n = 0usize;
+                                        while !ops.eof() {
+                                            ops.read().unwrap();
+                                            n += 1;
+                                        }
+                                        bodies.push(n);
+                                    }
+                                }
+                                for (i, fo) in c.ir_origins.iter().enumerate() {
+                                    org_funcs += 1;
+                                    org_ranges += fo.ranges.len();
+                                    org_bytes += fo.ops as usize;
+                                    let mut at = 0u32;
+                                    let tiled = fo.ranges.iter().all(|(a, b, _)| {
+                                        let ok = *a == at && b > a;
+                                        at = *b;
+                                        ok
+                                    });
+                                    if !tiled || at != fo.ops || bodies.get(i) != Some(&(fo.ops as usize)) {
+                                        failures.push_str(&format!("{key}: IR origins of `{}` do not tile its body (tiled {tiled}, to {at} of {}, body {:?} operators)\n", fo.name, fo.ops, bodies.get(i)));
+                                    }
+                                }
+                            }
                             if own_out.is_some() && tn == "device" && !fuel && reuse {
                                 own_mods += 1;
                                 let (n, bad) = oxiscript_ir::ownership::v1_oracle::compare(&c.module);
@@ -303,6 +334,7 @@ fn ir2_diff_corpus() {
             }
         }
     }
+    eprintln!("ir2_diff origins: {org_funcs} functions, {org_ranges} ranges tile {org_bytes} operators");
     eprintln!("ir2_diff: {n_prog} programs, {n_compiled} compilations ok, {n_err} refused (check or compile), {n_roundtrip_fail} text round-trip failures, {n_caps} modules with capability types, {n_merged} where erasure merged duplicates");
     if let Some(p) = &own_out {
         eprintln!(
