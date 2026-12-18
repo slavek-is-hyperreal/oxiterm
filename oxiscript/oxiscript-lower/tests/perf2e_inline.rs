@@ -103,7 +103,8 @@ const PORTS: &[(&str, i32)] = &[
 fn inliner_on_the_oxiperf_workloads() {
     let only = std::env::var("OXI_PERF2E_ONLY").ok();
     let threshold = std::env::var("OXI_PERF2E_MAX_OPS").ok().and_then(|v| v.parse::<usize>().ok());
-    let mut on = InlineOptions::from_env();
+    // the inliner is off by default in the compiler; this test always runs its tuned configuration (or what `OXI_INLINE` says)
+    let mut on = if std::env::var("OXI_INLINE").is_ok() { InlineOptions::from_env() } else { InlineOptions::DEFAULT };
     if let Some(n) = threshold {
         on.max_ops = n;
     }

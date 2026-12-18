@@ -347,7 +347,9 @@ fn subst_terminator(t: &mut Terminator, f: &impl Fn(ValueId) -> ValueId) {
         }
         Terminator::Switch { value, cases, default } => {
             *value = f(*value);
-            cases.iter_mut().for_each(|(_, x)| tgt(x));
+            for (_, x) in cases.iter_mut() {
+                tgt(x);
+            }
             tgt(default);
         }
         Terminator::Ret(vs) => vs.iter_mut().for_each(|v| *v = f(*v)),
@@ -401,7 +403,7 @@ fn apply_sites(f: &mut Func, callees: &[(&Func, &Shape)], sites: &[Site], needs:
             }
             let mut body: Vec<Inst> = Vec::with_capacity(g.blocks[0].insts.len() + 4);
             for a in &pairs {
-                body.push(Inst { results: vec![], op: Op::Retain { val: *a }, loc: call.loc.clone() });
+                body.push(Inst { results: vec![], op: Op::Retain { val: *a }, loc: call.loc });
             }
             for inst in &g.blocks[0].insts {
                 let mut op = inst.op.clone();
@@ -414,14 +416,14 @@ fn apply_sites(f: &mut Func, callees: &[(&Func, &Shape)], sites: &[Site], needs:
                     map[r.0 as usize] = Some(id);
                     results.push(id);
                 }
-                body.push(Inst { results, op, loc: inst.loc.clone() });
+                body.push(Inst { results, op, loc: inst.loc });
             }
             let Terminator::Ret(rets) = &g.blocks[0].term else { unreachable!("callee shape") };
             for (r, v) in call.results.iter().zip(rets) {
                 subst.insert(r.0, map[v.0 as usize].expect("ret operand defined"));
             }
             for a in &pairs {
-                body.push(Inst { results: vec![], op: Op::Release { val: *a }, loc: call.loc.clone() });
+                body.push(Inst { results: vec![], op: Op::Release { val: *a }, loc: call.loc });
             }
             added += body.len().saturating_sub(1);
             f.blocks[s.block].insts.splice(s.inst..=s.inst, body);
@@ -461,11 +463,11 @@ fn apply_sites(f: &mut Func, callees: &[(&Func, &Shape)], sites: &[Site], needs:
                     for o in op.operands_mut() {
                         *o = mv(*o);
                     }
-                    Inst { results: inst.results.iter().map(|r| mv(*r)).collect(), op, loc: inst.loc.clone() }
+                    Inst { results: inst.results.iter().map(|r| mv(*r)).collect(), op, loc: inst.loc }
                 })
                 .collect();
             let mut term = b.term.clone();
-            let ret_loc = b.term_loc.clone();
+            let ret_loc = b.term_loc;
             match &mut term {
                 Terminator::Ret(vs) => {
                     let args: Vec<ValueId> = vs.iter().map(|v| mv(*v)).collect();
@@ -491,7 +493,7 @@ fn apply_sites(f: &mut Func, callees: &[(&Func, &Shape)], sites: &[Site], needs:
         let post: Vec<Inst> = blk.insts.split_off(s.inst + 1);
         blk.insts.pop();
         let old_term = std::mem::replace(&mut blk.term, Terminator::Br(Target { block: bmap[&0], args: vec![] }));
-        let old_term_loc = std::mem::replace(&mut blk.term_loc, call.loc.clone());
+        let old_term_loc = std::mem::replace(&mut blk.term_loc, call.loc);
         new_blocks.push(Block {
             label: unique_name(&mut labels, format!("i{t}.cont")),
             params: call.results.clone(),

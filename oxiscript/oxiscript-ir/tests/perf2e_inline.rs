@@ -1,3 +1,4 @@
+#![allow(clippy::pedantic, clippy::nursery)]
 //! Stage 8.Perf.2e: the small-function IR inliner on hand-written IR (shapes the lowering does not always produce):
 //! what is inlined, what never is, ownership after the splice, determinism, and the retain/release counts.
 use oxiscript_ir::inline::{InlineOptions, SitePolicy};
