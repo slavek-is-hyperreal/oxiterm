@@ -177,6 +177,9 @@ pub struct Teletype {
     pub printed_gen: u64,
     /// A print that was handed out but not yet confirmed by [`Teletype::commit`].
     pending: Option<Pending>,
+    /// Ids of choices on paper whose element was freed while the page stayed (data-bound table
+    /// rows): the arena may already have given the id to another element. Cleared by a new print.
+    stale: std::collections::HashSet<NodeId>,
 }
 
 #[derive(Debug)]
@@ -207,7 +210,23 @@ impl Teletype {
             last_eol: None,
             printed_gen: 0,
             pending: None,
+            stale: std::collections::HashSet::new(),
         }
+    }
+
+    /// Marks the choices on paper whose element is in `freed` as stale (BA-UT-04): their number
+    /// must not activate whatever element takes the id next. Other choices keep working.
+    pub fn forget_nodes(&mut self, freed: &std::collections::HashSet<NodeId>) {
+        for c in &self.choices {
+            if freed.contains(&c.id) {
+                self.stale.insert(c.id);
+            }
+        }
+    }
+
+    /// Whether the choice with this id was freed since the menu was printed.
+    pub fn is_stale(&self, id: NodeId) -> bool {
+        self.stale.contains(&id)
     }
 
     /// Asks for the next page to be printed even if unchanged (`r`, or a stale number).
@@ -287,6 +306,7 @@ impl Teletype {
         self.last_print = Some(p.now);
         self.force = false;
         self.choices = p.choices;
+        self.stale.clear();
     }
 
     fn prompt(&self) -> &'static str {

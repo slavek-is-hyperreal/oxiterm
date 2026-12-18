@@ -1,0 +1,324 @@
+##### step 1: initial frame (only the head row)
+page: table_live.thtml
+notices: (none)
+state: builds=-
+grid:
+  size 80x24
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  |               id status dur|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  style 0: 0-79 fg=c15 bg=c0
+  style 1: 0-79 fg=c15 bg=c0
+  style 2: 0-79 fg=c15 bg=c0
+  style 3: 0-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
+  style 5: 0-79 fg=c15 bg=c0
+  style 6: 0-14 fg=c15 bg=c0 | 15-16 fg=c15 bg=c0 bold | 17-17 fg=c15 bg=c0 | 18-23 fg=c15 bg=c0 bold | 24-24 fg=c15 bg=c0 | 25-27 fg=c15 bg=c0 bold | 28-79 fg=c15 bg=c0
+  style 7: 0-79 fg=c15 bg=c0
+  style 8: 0-79 fg=c15 bg=c0
+  style 9: 0-79 fg=c15 bg=c0
+  style 10: 0-79 fg=c15 bg=c0
+  style 11: 0-79 fg=c15 bg=c0
+  style 12: 0-79 fg=c15 bg=c0
+  style 13: 0-79 fg=c15 bg=c0
+  style 14: 0-79 fg=c15 bg=c0
+  style 15: 0-79 fg=c15 bg=c0
+  style 16: 0-79 fg=c15 bg=c0
+  style 17: 0-79 fg=c15 bg=c0
+  style 18: 0-79 fg=c15 bg=c0
+  style 19: 0-79 fg=c15 bg=c0
+  style 20: 0-79 fg=c15 bg=c0
+  style 21: 0-79 fg=c15 bg=c0
+  style 22: 0-79 fg=c15 bg=c0
+  style 23: 0-79 fg=c15 bg=c0
+##### step 2: two builds
+page: table_live.thtml
+notices: (none)
+state: builds=List(["{\"cells\":[\"b-1\",\"queued\",\"-\"],\"id\":\"b-1\"}", "{\"cells\":[\"b-2\",{\"c\":\"ok\",\"t\":\"ok\"},\"1m 2s\"],\"id\":\"b-2\"}"])
+grid:
+  size 80x24
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  |               id  status   dur|
+  |               b-1 queued     -                                <|
+  |               b-2 ok     1m 2s|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  style 0: 0-79 fg=c15 bg=c0
+  style 1: 0-79 fg=c15 bg=c0
+  style 2: 0-79 fg=c15 bg=c0
+  style 3: 0-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
+  style 5: 0-79 fg=c15 bg=c0
+  style 6: 0-14 fg=c15 bg=c0 | 15-16 fg=c15 bg=c0 bold | 17-18 fg=c15 bg=c0 | 19-24 fg=c15 bg=c0 bold | 25-27 fg=c15 bg=c0 | 28-30 fg=c15 bg=c0 bold | 31-79 fg=c15 bg=c0
+  style 7: 0-62 fg=c15 bg=c0 | 63-63 fg=c51 bg=reset bold | 64-79 fg=c15 bg=c0
+  style 8: 0-18 fg=c15 bg=c0 | 19-25 fg=#4ade80 bg=c0 | 26-79 fg=c15 bg=c0
+  style 9: 0-79 fg=c15 bg=c0
+  style 10: 0-79 fg=c15 bg=c0
+  style 11: 0-79 fg=c15 bg=c0
+  style 12: 0-79 fg=c15 bg=c0
+  style 13: 0-79 fg=c15 bg=c0
+  style 14: 0-79 fg=c15 bg=c0
+  style 15: 0-79 fg=c15 bg=c0
+  style 16: 0-79 fg=c15 bg=c0
+  style 17: 0-79 fg=c15 bg=c0
+  style 18: 0-79 fg=c15 bg=c0
+  style 19: 0-79 fg=c15 bg=c0
+  style 20: 0-79 fg=c15 bg=c0
+  style 21: 0-79 fg=c15 bg=c0
+  style 22: 0-79 fg=c15 bg=c0
+  style 23: 0-79 fg=c15 bg=c0
+##### step 3: b-1 turns failed (class change, b-2 reused)
+page: table_live.thtml
+notices: (none)
+state: builds=List(["{\"cells\":[\"b-1\",{\"c\":\"failed\",\"t\":\"failed\"},\"9s\"],\"id\":\"b-1\"}", "{\"cells\":[\"b-2\",{\"c\":\"ok\",\"t\":\"ok\"},\"1m 2s\"],\"id\":\"b-2\"}"])
+grid:
+  size 80x24
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  |               id  status   dur|
+  |               b-1 failed    9s                                <|
+  |               b-2 ok     1m 2s|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  style 0: 0-79 fg=c15 bg=c0
+  style 1: 0-79 fg=c15 bg=c0
+  style 2: 0-79 fg=c15 bg=c0
+  style 3: 0-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
+  style 5: 0-79 fg=c15 bg=c0
+  style 6: 0-14 fg=c15 bg=c0 | 15-16 fg=c15 bg=c0 bold | 17-18 fg=c15 bg=c0 | 19-24 fg=c15 bg=c0 bold | 25-27 fg=c15 bg=c0 | 28-30 fg=c15 bg=c0 bold | 31-79 fg=c15 bg=c0
+  style 7: 0-18 fg=c15 bg=c0 | 19-25 fg=#ffffff bg=#c0392b | 26-62 fg=c15 bg=c0 | 63-63 fg=c51 bg=reset bold | 64-79 fg=c15 bg=c0
+  style 8: 0-18 fg=c15 bg=c0 | 19-25 fg=#4ade80 bg=c0 | 26-79 fg=c15 bg=c0
+  style 9: 0-79 fg=c15 bg=c0
+  style 10: 0-79 fg=c15 bg=c0
+  style 11: 0-79 fg=c15 bg=c0
+  style 12: 0-79 fg=c15 bg=c0
+  style 13: 0-79 fg=c15 bg=c0
+  style 14: 0-79 fg=c15 bg=c0
+  style 15: 0-79 fg=c15 bg=c0
+  style 16: 0-79 fg=c15 bg=c0
+  style 17: 0-79 fg=c15 bg=c0
+  style 18: 0-79 fg=c15 bg=c0
+  style 19: 0-79 fg=c15 bg=c0
+  style 20: 0-79 fg=c15 bg=c0
+  style 21: 0-79 fg=c15 bg=c0
+  style 22: 0-79 fg=c15 bg=c0
+  style 23: 0-79 fg=c15 bg=c0
+##### step 4: a new build on top
+page: table_live.thtml
+notices: (none)
+state: builds=List(["{\"cells\":[\"b-3\",\"running\",\"-\"],\"id\":\"b-3\"}", "{\"cells\":[\"b-1\",{\"c\":\"failed\",\"t\":\"failed\"},\"9s\"],\"id\":\"b-1\"}", "{\"cells\":[\"b-2\",{\"c\":\"ok\",\"t\":\"ok\"},\"1m 2s\"],\"id\":\"b-2\"}"])
+grid:
+  size 80x24
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  |               id  status    dur|
+  |               b-3 running     -|
+  |               b-1 failed     9s                               <|
+  |               b-2 ok      1m 2s|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  style 0: 0-79 fg=c15 bg=c0
+  style 1: 0-79 fg=c15 bg=c0
+  style 2: 0-79 fg=c15 bg=c0
+  style 3: 0-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
+  style 5: 0-79 fg=c15 bg=c0
+  style 6: 0-14 fg=c15 bg=c0 | 15-16 fg=c15 bg=c0 bold | 17-18 fg=c15 bg=c0 | 19-24 fg=c15 bg=c0 bold | 25-28 fg=c15 bg=c0 | 29-31 fg=c15 bg=c0 bold | 32-79 fg=c15 bg=c0
+  style 7: 0-79 fg=c15 bg=c0
+  style 8: 0-18 fg=c15 bg=c0 | 19-26 fg=#ffffff bg=#c0392b | 27-62 fg=c15 bg=c0 | 63-63 fg=c51 bg=reset bold | 64-79 fg=c15 bg=c0
+  style 9: 0-18 fg=c15 bg=c0 | 19-26 fg=#4ade80 bg=c0 | 27-79 fg=c15 bg=c0
+  style 10: 0-79 fg=c15 bg=c0
+  style 11: 0-79 fg=c15 bg=c0
+  style 12: 0-79 fg=c15 bg=c0
+  style 13: 0-79 fg=c15 bg=c0
+  style 14: 0-79 fg=c15 bg=c0
+  style 15: 0-79 fg=c15 bg=c0
+  style 16: 0-79 fg=c15 bg=c0
+  style 17: 0-79 fg=c15 bg=c0
+  style 18: 0-79 fg=c15 bg=c0
+  style 19: 0-79 fg=c15 bg=c0
+  style 20: 0-79 fg=c15 bg=c0
+  style 21: 0-79 fg=c15 bg=c0
+  style 22: 0-79 fg=c15 bg=c0
+  style 23: 0-79 fg=c15 bg=c0
+##### step 5: two builds removed
+page: table_live.thtml
+notices: (none)
+state: builds=List(["{\"cells\":[\"b-2\",{\"c\":\"ok\",\"t\":\"ok\"},\"1m 2s\"],\"id\":\"b-2\"}"])
+grid:
+  size 80x24
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  |               id  status   dur|
+  |               b-2 ok     1m 2s                                <|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  style 0: 0-79 fg=c15 bg=c0
+  style 1: 0-79 fg=c15 bg=c0
+  style 2: 0-79 fg=c15 bg=c0
+  style 3: 0-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
+  style 5: 0-79 fg=c15 bg=c0
+  style 6: 0-14 fg=c15 bg=c0 | 15-16 fg=c15 bg=c0 bold | 17-18 fg=c15 bg=c0 | 19-24 fg=c15 bg=c0 bold | 25-27 fg=c15 bg=c0 | 28-30 fg=c15 bg=c0 bold | 31-79 fg=c15 bg=c0
+  style 7: 0-18 fg=c15 bg=c0 | 19-25 fg=#4ade80 bg=c0 | 26-62 fg=c15 bg=c0 | 63-63 fg=c51 bg=reset bold | 64-79 fg=c15 bg=c0
+  style 8: 0-79 fg=c15 bg=c0
+  style 9: 0-79 fg=c15 bg=c0
+  style 10: 0-79 fg=c15 bg=c0
+  style 11: 0-79 fg=c15 bg=c0
+  style 12: 0-79 fg=c15 bg=c0
+  style 13: 0-79 fg=c15 bg=c0
+  style 14: 0-79 fg=c15 bg=c0
+  style 15: 0-79 fg=c15 bg=c0
+  style 16: 0-79 fg=c15 bg=c0
+  style 17: 0-79 fg=c15 bg=c0
+  style 18: 0-79 fg=c15 bg=c0
+  style 19: 0-79 fg=c15 bg=c0
+  style 20: 0-79 fg=c15 bg=c0
+  style 21: 0-79 fg=c15 bg=c0
+  style 22: 0-79 fg=c15 bg=c0
+  style 23: 0-79 fg=c15 bg=c0
+##### step 6: empty list
+page: table_live.thtml
+notices: (none)
+state: builds=List([])
+grid:
+  size 80x24
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  |               id status dur|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  style 0: 0-79 fg=c15 bg=c0
+  style 1: 0-79 fg=c15 bg=c0
+  style 2: 0-79 fg=c15 bg=c0
+  style 3: 0-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
+  style 5: 0-79 fg=c15 bg=c0
+  style 6: 0-14 fg=c15 bg=c0 | 15-16 fg=c15 bg=c0 bold | 17-17 fg=c15 bg=c0 | 18-23 fg=c15 bg=c0 bold | 24-24 fg=c15 bg=c0 | 25-27 fg=c15 bg=c0 bold | 28-79 fg=c15 bg=c0
+  style 7: 0-79 fg=c15 bg=c0
+  style 8: 0-79 fg=c15 bg=c0
+  style 9: 0-79 fg=c15 bg=c0
+  style 10: 0-79 fg=c15 bg=c0
+  style 11: 0-79 fg=c15 bg=c0
+  style 12: 0-79 fg=c15 bg=c0
+  style 13: 0-79 fg=c15 bg=c0
+  style 14: 0-79 fg=c15 bg=c0
+  style 15: 0-79 fg=c15 bg=c0
+  style 16: 0-79 fg=c15 bg=c0
+  style 17: 0-79 fg=c15 bg=c0
+  style 18: 0-79 fg=c15 bg=c0
+  style 19: 0-79 fg=c15 bg=c0
+  style 20: 0-79 fg=c15 bg=c0
+  style 21: 0-79 fg=c15 bg=c0
+  style 22: 0-79 fg=c15 bg=c0
+  style 23: 0-79 fg=c15 bg=c0

@@ -1,0 +1,53 @@
+size 80x24
+== glyphs
+| ┌────────────────────────────────────────────────────────────────────────────┐|
+| │  Tables: builds, a PASS/FAIL matrix, a benchmark comparison        < Back  │|
+| └────────────────────────────────────────────────────────────────────────────┘|
+| Builds (click a row)|
+| id     project target status duration started|
+| b-1040 core    avx2   ok       3m 12s 2026-12-18 09:41|
+| b-1041 core    scalar failed   0m 48s 2026-12-18 09:44|
+||
+||
+||
+||
+| ┌─────────────┐ ┌───────┐|
+| │[add a build]│ │[clear]│|
+| └─────────────┘ └───────┘|
+| An App Server patches the list: POST /sessions/ID/patch {"builds": [ {"id":"b-7|
+||
+| CPU target x operation|
+| target add  mul  dot  sum  min  max|
+| avx512 PASS PASS PASS PASS PASS PASS|
+| avx2   PASS PASS PASS PASS PASS PASS|
+| avx    PASS PASS FAIL PASS PASS PASS|
+| sse4.2 PASS PASS PASS PASS PASS PASS|
+| ssse3  PASS PASS part PASS n.a. n.a.|
+| sse2   PASS PASS PASS PASS n.a. n.a.|
+== skip
+== styles
+0: 0-0 fg=c15 bg=#0f172a | 1-78 fg=#334155 bg=#1e293b | 79-79 fg=c15 bg=#0f172a
+1: 0-0 fg=c15 bg=#0f172a | 1-1 fg=#334155 bg=#1e293b | 2-3 fg=c15 bg=#1e293b | 4-61 fg=#4ade80 bg=#1e293b | 62-69 fg=c15 bg=#1e293b | 70-75 fg=#64748b bg=#1e293b | 76-77 fg=c15 bg=#1e293b | 78-78 fg=#334155 bg=#1e293b | 79-79 fg=c15 bg=#0f172a
+2: 0-0 fg=c15 bg=#0f172a | 1-78 fg=#334155 bg=#1e293b | 79-79 fg=c15 bg=#0f172a
+3: 0-0 fg=c15 bg=#0f172a | 1-20 fg=#4ade80 bg=#0f172a | 21-79 fg=c15 bg=#0f172a
+4: 0-0 fg=c15 bg=#0f172a | 1-2 fg=#94a3b8 bg=#0f172a bold | 3-7 fg=#94a3b8 bg=#0f172a | 8-14 fg=#94a3b8 bg=#0f172a bold | 15-15 fg=#94a3b8 bg=#0f172a | 16-21 fg=#94a3b8 bg=#0f172a bold | 22-22 fg=#94a3b8 bg=#0f172a | 23-28 fg=#94a3b8 bg=#0f172a bold | 29-29 fg=#94a3b8 bg=#0f172a | 30-37 fg=#94a3b8 bg=#0f172a bold | 38-38 fg=#94a3b8 bg=#0f172a | 39-45 fg=#94a3b8 bg=#0f172a bold | 46-55 fg=#94a3b8 bg=#0f172a | 56-79 fg=c15 bg=#0f172a
+5: 0-22 fg=c15 bg=#0f172a | 23-29 fg=#4ade80 bg=#0f172a | 30-79 fg=c15 bg=#0f172a
+6: 0-22 fg=c15 bg=#0f172a | 23-29 fg=#f87171 bg=#0f172a | 30-79 fg=c15 bg=#0f172a
+7: 0-79 fg=c15 bg=#0f172a
+8: 0-79 fg=c15 bg=#0f172a
+9: 0-79 fg=c15 bg=#0f172a
+10: 0-79 fg=c15 bg=#0f172a
+11: 0-0 fg=c15 bg=#0f172a | 1-15 fg=#334155 bg=#0f172a | 16-16 fg=c15 bg=#0f172a | 17-25 fg=#334155 bg=#0f172a | 26-79 fg=c15 bg=#0f172a
+12: 0-0 fg=c15 bg=#0f172a | 1-1 fg=#334155 bg=#0f172a | 2-14 fg=#4ade80 bg=#0f172a | 15-15 fg=#334155 bg=#0f172a | 16-16 fg=c15 bg=#0f172a | 17-17 fg=#334155 bg=#0f172a | 18-24 fg=#4ade80 bg=#0f172a | 25-25 fg=#334155 bg=#0f172a | 26-79 fg=c15 bg=#0f172a
+13: 0-0 fg=c15 bg=#0f172a | 1-15 fg=#334155 bg=#0f172a | 16-16 fg=c15 bg=#0f172a | 17-25 fg=#334155 bg=#0f172a | 26-79 fg=c15 bg=#0f172a
+14: 0-0 fg=c15 bg=#0f172a | 1-79 fg=#64748b bg=#0f172a
+15: 0-79 fg=c15 bg=#0f172a
+16: 0-0 fg=c15 bg=#0f172a | 1-22 fg=#4ade80 bg=#0f172a | 23-79 fg=c15 bg=#0f172a
+17: 0-0 fg=c15 bg=#0f172a | 1-6 fg=#94a3b8 bg=#0f172a bold | 7-7 fg=#94a3b8 bg=#0f172a | 8-10 fg=#94a3b8 bg=#0f172a bold | 11-12 fg=#94a3b8 bg=#0f172a | 13-15 fg=#94a3b8 bg=#0f172a bold | 16-17 fg=#94a3b8 bg=#0f172a | 18-20 fg=#94a3b8 bg=#0f172a bold | 21-22 fg=#94a3b8 bg=#0f172a | 23-25 fg=#94a3b8 bg=#0f172a bold | 26-27 fg=#94a3b8 bg=#0f172a | 28-30 fg=#94a3b8 bg=#0f172a bold | 31-32 fg=#94a3b8 bg=#0f172a | 33-35 fg=#94a3b8 bg=#0f172a bold | 36-37 fg=#94a3b8 bg=#0f172a | 38-79 fg=c15 bg=#0f172a
+18: 0-7 fg=c15 bg=#0f172a | 8-37 fg=#4ade80 bg=#0f172a | 38-79 fg=c15 bg=#0f172a
+19: 0-7 fg=c15 bg=#0f172a | 8-37 fg=#4ade80 bg=#0f172a | 38-79 fg=c15 bg=#0f172a
+20: 0-7 fg=c15 bg=#0f172a | 8-17 fg=#4ade80 bg=#0f172a | 18-22 fg=#ffffff bg=#b91c1c | 23-37 fg=#4ade80 bg=#0f172a | 38-79 fg=c15 bg=#0f172a
+21: 0-7 fg=c15 bg=#0f172a | 8-37 fg=#4ade80 bg=#0f172a | 38-79 fg=c15 bg=#0f172a
+22: 0-7 fg=c15 bg=#0f172a | 8-17 fg=#4ade80 bg=#0f172a | 18-22 fg=#fbbf24 bg=#0f172a | 23-27 fg=#4ade80 bg=#0f172a | 28-37 fg=#64748b bg=#0f172a | 38-79 fg=c15 bg=#0f172a
+23: 0-7 fg=c15 bg=#0f172a | 8-27 fg=#4ade80 bg=#0f172a | 28-37 fg=#64748b bg=#0f172a | 38-79 fg=c15 bg=#0f172a
+== graphics 0

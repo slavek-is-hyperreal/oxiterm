@@ -301,6 +301,14 @@ impl AnimationController {
         self.active_transitions.retain(|t| t.node_id != node_id);
     }
 
+    /// Forgets a node that was freed: its in-flight transitions and its stored baselines. Without
+    /// this, `restore_baselines` and `tick` write the old node's values into whatever node the
+    /// arena gives the same id next.
+    pub fn forget_node(&mut self, node_id: NodeId) {
+        self.cancel_node(node_id);
+        self.baseline_styles.remove(&node_id);
+    }
+
     /// Cancels active transition for a specific property on a node.
     pub fn cancel_property(&mut self, node_id: NodeId, prop: AnimatableProperty) {
         self.active_transitions.retain(|t| !(t.node_id == node_id && t.property == prop));

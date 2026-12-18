@@ -1165,6 +1165,21 @@
                         el.setAttribute('aria-label', n.label || document.title || 'OxiTerm');
                     }
                     break;
+                case 'table':
+                case 'rowgroup':
+                case 'row':
+                case 'cell':
+                case 'columnheader':
+                    // U.Table: the table roles of the ARIA mirror; a cell cut to fit its column names itself with the full text.
+                    el = document.createElement('div');
+                    el.setAttribute('role', n.role);
+                    if (n.label) el.setAttribute('aria-label', n.label);
+                    if (n.role === 'row' && n.action) {
+                        // a clickable row: a screen reader click presses it like a pointer at its centre
+                        el.tabIndex = -1;
+                        el.addEventListener('click', (ev) => { ev.preventDefault(); activateA11yNode(n); });
+                    }
+                    break;
                 default: // group
                     el = document.createElement('div');
                     if (n.label) { el.setAttribute('role', 'group'); el.setAttribute('aria-label', n.label); }

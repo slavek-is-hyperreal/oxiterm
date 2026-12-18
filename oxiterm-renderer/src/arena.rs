@@ -6,7 +6,27 @@
 
 use crate::document::ScriptTag;
 use oxiterm_proto::dom::{Node, NodeId};
+use crate::parser::tcss::StyleSheet;
+use oxiterm_proto::style::RenderMode;
 use std::collections::HashMap;
+use std::sync::Arc;
+
+/// The stylesheet a page was parsed with and the render mode it was applied in, kept so nodes
+/// created later (generated table rows) get the same cascade as parsed ones.
+#[derive(Debug, Clone)]
+pub struct ArenaStyles {
+    /// The page stylesheet.
+    pub sheet: StyleSheet,
+    /// The mode whose `@media (render: ...)` rules apply.
+    pub mode: RenderMode,
+}
+
+impl ArenaStyles {
+    /// The rules that apply in [`Self::mode`].
+    pub fn active_rules(&self) -> Vec<&(crate::parser::tcss::Selector, Vec<crate::parser::tcss::Declaration>)> {
+        crate::parser::tcss::active_rules(&self.sheet, self.mode)
+    }
+}
 
 /// A memory arena managing allocation and lifecycles of DOM [`Node`] elements.
 #[derive(Clone)]
@@ -14,6 +34,7 @@ pub struct NodeArena {
     nodes: Vec<Option<Node>>,
     free_list: Vec<u32>,
     scripts: Vec<ScriptTag>,
+    styles: Option<Arc<ArenaStyles>>,
 }
 
 impl NodeArena {
@@ -23,6 +44,7 @@ impl NodeArena {
             nodes: Vec::with_capacity(1024),
             free_list: Vec::new(),
             scripts: Vec::new(),
+            styles: None,
         }
     }
 
@@ -34,6 +56,16 @@ impl NodeArena {
     /// Returns mutable access to parsed `<script>` tags attached to this arena.
     pub fn scripts_mut(&mut self) -> &mut Vec<ScriptTag> {
         &mut self.scripts
+    }
+
+    /// The stylesheet of the page this arena was parsed from, if it came from the parser.
+    pub fn styles(&self) -> Option<&Arc<ArenaStyles>> {
+        self.styles.as_ref()
+    }
+
+    /// Keeps the page stylesheet for nodes created after parsing.
+    pub fn set_styles(&mut self, styles: ArenaStyles) {
+        self.styles = Some(Arc::new(styles));
     }
 
     /// Returns an iterator over all active nodes along with their identifiers.

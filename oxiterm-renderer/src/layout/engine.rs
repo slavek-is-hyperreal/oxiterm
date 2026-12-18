@@ -243,6 +243,9 @@ pub struct LayoutEngine {
     natural: Option<LayoutResult>,
     /// Whether box scrolling and clipping are applied by `compute` (off for the cross-check).
     scroll_enabled: bool,
+    /// Column widths of the tables of the document, planned at the start of every `compute`
+    /// (U.Table). Never written to the document: hover styles and the cross-check stay exact.
+    table_plan: crate::table::TablePlan,
 }
 
 /// What the engine remembers about one clipping box between frames.
@@ -297,6 +300,7 @@ impl LayoutEngine {
             box_state: HashMap::new(),
             natural: None,
             scroll_enabled: true,
+            table_plan: crate::table::TablePlan::default(),
         }
     }
 
@@ -477,6 +481,7 @@ impl LayoutEngine {
         // Fonts only matter in GUI mode; TUI measures whole cells and skips the pass entirely.
         self.fonts = if self.mode == RenderMode::Gui { resolve_fonts(doc, self.mode) } else { ResolvedFonts::default() };
         self.shaped_refs.clear();
+        self.plan_tables(doc, cols);
         if self.incremental && !self.node_map.is_empty() {
             let mut visited = 0usize;
             let mut bail = false;
@@ -1053,6 +1058,22 @@ impl LayoutEngine {
     /// or the viewport columns, auto height with the viewport rows as minimum).
     fn style_for(&self, doc: &THTMLDocument, id: OxiNodeId, node: &oxiterm_proto::dom::Node, cols: u16, state_evaluator: Option<&dyn oxiterm_proto::dom::StateEvaluator>, shaped: Option<(f32, f32)>) -> Style {
         let mut style = self.map_style(node, state_evaluator, shaped);
+        if let Some(cp) = self.table_plan.cells.get(&id) {
+            style.size.width = taffy::style::Dimension::Length(cp.width);
+            style.min_size.width = taffy::style::Dimension::Length(cp.width);
+            style.flex_shrink = 0.0;
+            style.flex_grow = 0.0;
+            style.justify_content = Some(match cp.align {
+                Some(oxiterm_proto::dom::CellAlign::Right) => JustifyContent::FlexEnd,
+                Some(oxiterm_proto::dom::CellAlign::Center) => JustifyContent::Center,
+                _ => JustifyContent::FlexStart,
+            });
+        } else if let Some(w) = self.table_plan.leaves.get(&id) {
+            // A cell content cut by a narrowed column: the node is clipped to the cell.
+            style.size.width = taffy::style::Dimension::Length(*w);
+            style.min_size.width = taffy::style::Dimension::Length(0.0);
+            style.flex_shrink = 0.0;
+        }
         if id == doc.root {
             if node.style.width.is_none() {
                 style.size.width = taffy::style::Dimension::Length(cols as f32);
@@ -1065,6 +1086,46 @@ impl LayoutEngine {
             }
         }
         style
+    }
+
+    /// Plans the column widths of every table (U.Table spec, section 4). The natural width of a
+    /// cell is its widest text or button child (shaped when the child has a proportional font in
+    /// GUI mode, in whole cells otherwise) plus the cell's own padding and border.
+    fn plan_tables(&mut self, doc: &THTMLDocument, cols: u16) {
+        let mode = self.mode;
+        let (fonts, text_cache) = (&self.fonts, &mut self.text_cache);
+        let mut measure = |cid: OxiNodeId| -> crate::table::CellContent {
+            let Some(cell) = doc.arena.get(cid) else { return Default::default() };
+            let s = &cell.style;
+            let mut overhead = s.padding.left.max(0.0) + s.padding.right.max(0.0);
+            if s.border.is_some() {
+                overhead += 2.0;
+            }
+            let mut text = 0.0f32;
+            for &k in &cell.children {
+                let Some(kn) = doc.arena.get(k) else { continue };
+                if !matches!(kn.tag, oxiterm_proto::dom::NodeTag::Text | oxiterm_proto::dom::NodeTag::Button) {
+                    continue;
+                }
+                let Some(t) = kn.text.as_deref() else { continue };
+                let font = fonts.get(k);
+                let mut w = if mode == RenderMode::Gui && !font.uses_cell_metrics() {
+                    text_cache.base(t, &font).map(|b| b.max_content_cells()).unwrap_or_else(|| f32::from(text_intrinsic_width(t)))
+                } else {
+                    f32::from(text_intrinsic_width(t))
+                };
+                w += kn.style.padding.left.max(0.0) + kn.style.padding.right.max(0.0);
+                if kn.style.border.is_some() {
+                    w += 2.0;
+                }
+                text = text.max(w);
+            }
+            if mode == RenderMode::Gui {
+                text = text.ceil();
+            }
+            crate::table::CellContent { text, overhead }
+        };
+        self.table_plan = crate::table::plan_tables(doc, cols, &mut measure);
     }
 
     /// The measure-context text of `node` (only `wrap:word` text leaves have one).

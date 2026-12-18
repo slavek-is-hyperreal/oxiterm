@@ -92,6 +92,8 @@ const TRACES: &[&str] = &[
     "transition-cell",
     "transition-patch-cell",
     "pointer-sans-gui",
+    "table-cell",
+    "table-gui",
 ];
 
 // ---------------------------------------------------------------------------------------
@@ -1094,6 +1096,43 @@ fn trace_todo_cell() {
 #[test]
 fn trace_todo_gui() {
     check_baseline("todo-gui", &script_todo(Mode::Gui));
+}
+
+/// U.Table: a data-bound table fed by App Server patches: rows appear, one is replaced (status and
+/// class change), a new build arrives on top, rows are removed. (The click path is a core test: this harness finds click
+/// targets in an unexpanded copy of the page, which has no generated rows.)
+fn script_table(mode: Mode) -> String {
+    let mut run = Run::start(mode, &pages_dir(), "table_live.thtml", false);
+    run.watch(&["builds"]);
+    run.snap("initial frame (only the head row)");
+    run.push_patch(r#"{"builds": [
+        {"id":"b-1","cells":["b-1","queued","-"]},
+        {"id":"b-2","cells":["b-2",{"t":"ok","c":"ok"},"1m 2s"]}]}"#);
+    run.snap("two builds");
+    run.push_patch(r#"{"builds": [
+        {"id":"b-1","cells":["b-1",{"t":"failed","c":"failed"},"9s"]},
+        {"id":"b-2","cells":["b-2",{"t":"ok","c":"ok"},"1m 2s"]}]}"#);
+    run.snap("b-1 turns failed (class change, b-2 reused)");
+    run.push_patch(r#"{"builds": [
+        {"id":"b-3","cells":["b-3","running","-"]},
+        {"id":"b-1","cells":["b-1",{"t":"failed","c":"failed"},"9s"]},
+        {"id":"b-2","cells":["b-2",{"t":"ok","c":"ok"},"1m 2s"]}]}"#);
+    run.snap("a new build on top");
+    run.push_patch(r#"{"builds": [{"id":"b-2","cells":["b-2",{"t":"ok","c":"ok"},"1m 2s"]}]}"#);
+    run.snap("two builds removed");
+    run.push_patch(r#"{"builds": []}"#);
+    run.snap("empty list");
+    run.finish()
+}
+
+#[test]
+fn trace_table_cell() {
+    check_baseline("table-cell", &script_table(Mode::Cell));
+}
+
+#[test]
+fn trace_table_gui() {
+    check_baseline("table-gui", &script_table(Mode::Gui));
 }
 
 /// Typing into a plain and a password input (the password stays masked), backspace, and a

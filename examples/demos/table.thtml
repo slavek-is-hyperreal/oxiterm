@@ -1,0 +1,62 @@
+<style>
+.pass { color: #4ade80; }
+.fail { color: #ffffff; background-color: #b91c1c; }
+.part { color: #fbbf24; }
+.na { color: #64748b; }
+.ok { color: #4ade80; }
+.failed { color: #f87171; }
+.running { color: #38bdf8; }
+.queued { color: #94a3b8; }
+.better { color: #4ade80; }
+.worse { color: #f87171; }
+.title { color: #4ade80; height: 1; }
+.note { color: #64748b; height: 1; }
+.act { border-style: single; border-color: #334155; height: 3; margin-right: 1; color: #4ade80; }
+th { color: #94a3b8; }
+tr:hover { background-color: #1e293b; }
+</style>
+
+<box style="flex-direction: column; width: 80; bg: #0f172a; padding-left: 1; padding-right: 1;">
+
+    <box style="height: 3; bg: #1e293b; align-items: center; justify-content: space-between;
+                padding-left: 2; padding-right: 2; border-style: single; border-color: #334155;">
+        <text class="title">Tables: builds, a PASS/FAIL matrix, a benchmark comparison</text>
+        <text class="note" event-htmx="../features.thtml">&lt; Back</text>
+    </box>
+
+    <!-- 1. Build list: rows come from the `builds` list (App Server patches or the buttons below) -->
+    <text class="title">Builds (click a row)</text>
+    <table rows="builds" row-action="open_build" style="width: 76; height: 6; overflow-y: scroll;">
+        <tr><th>id</th><th>project</th><th>target</th><th>status</th><th align="right">duration</th><th>started</th></tr>
+        <tr event-htmx="open_build:b-1040"><td>b-1040</td><td>core</td><td>avx2</td><td class="ok">ok</td><td align="right">3m 12s</td><td>2026-12-18 09:41</td></tr>
+        <tr event-htmx="open_build:b-1041"><td>b-1041</td><td>core</td><td>scalar</td><td class="failed">failed</td><td align="right">0m 48s</td><td>2026-12-18 09:44</td></tr>
+    </table>
+    <box style="flex-direction: row; margin-top: 1;">
+        <text class="act" event-htmx="append:builds=b-1043 queued - added by the button">[add a build]</text>
+        <text class="act" event-htmx="clear:builds">[clear]</text>
+    </box>
+    <text class="note">An App Server patches the list: POST /sessions/ID/patch {"builds": [ {"id":"b-7","cells":[...]} ]}</text>
+
+    <!-- 2. Matrix: per-cell classes, fixed header -->
+    <text class="title" style="margin-top: 1;">CPU target x operation</text>
+    <table>
+    <tr><th>target</th><th>add</th><th>mul</th><th>dot</th><th>sum</th><th>min</th><th>max</th></tr>
+    <tr><td>avx512</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td></tr>
+    <tr><td>avx2</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td></tr>
+    <tr><td>avx</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="fail">FAIL</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td></tr>
+    <tr><td>sse4.2</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td></tr>
+    <tr><td>ssse3</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="part">part</td><td class="pass">PASS</td><td class="na">n.a.</td><td class="na">n.a.</td></tr>
+    <tr><td>sse2</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="na">n.a.</td><td class="na">n.a.</td></tr>
+    <tr><td>swar</td><td class="pass">PASS</td><td class="part">part</td><td class="fail">FAIL</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td></tr>
+    <tr><td>scalar</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td></tr>
+    </table>
+
+    <!-- 3. Benchmark comparison: numbers right-aligned, ratio coloured -->
+    <text class="title" style="margin-top: 1;">Engine A vs engine B (ms)</text>
+    <table>
+        <tr><th>benchmark</th><th align="right">A</th><th align="right">B</th><th align="right">B / A</th></tr>
+        <tr><td>sort</td><td align="right">12.40</td><td align="right">10.10</td><td class="better" align="right">0.81</td></tr>
+        <tr><td>json_tokenize</td><td align="right">104.25</td><td align="right">98.00</td><td class="better" align="right">0.94</td></tr>
+        <tr><td>matmul</td><td align="right">7.00</td><td align="right">9.90</td><td class="worse" align="right">1.41</td></tr>
+    </table>
+</box>

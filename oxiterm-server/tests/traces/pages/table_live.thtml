@@ -1,0 +1,11 @@
+<!-- Trace-harness fixture: a data-bound table fed by App Server patches. The row action is
+     a state action. -->
+<style>
+.failed { color: #ffffff; background-color: #c0392b; }
+.ok { color: #4ade80; }
+</style>
+<screen style="width: 50; height: 12;">
+    <table rows="builds" row-action="set:picked={id}" style="width: 48;">
+        <tr><th>id</th><th>status</th><th align="right">dur</th></tr>
+    </table>
+</screen>
