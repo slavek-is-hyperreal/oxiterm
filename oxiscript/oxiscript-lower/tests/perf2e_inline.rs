@@ -225,34 +225,189 @@ fn region_diff() {
     }
 }
 
+
+// ---- semantics of the inliner on small programs: results, traps, leaks and fuel against opt 0 and the inliner off
+
+fn exec(src: &str, opt: u8, inl: InlineOptions, debug: bool, calls: &[(&str, i32)]) -> (Obs, u64, oxiscript_ir::inline::InlineStats) {
+    let o = Options { runtime: RuntimeMode::Linked, lower_all: true, opt_level: opt, inline: inl, debug_runtime: debug, ..Options::default() };
+    let out = compile_program("main", src, &mut MapLoader::default(), &interfaces(), &o).unwrap_or_else(|e| panic!("compile opt{opt}: {e}\n{src}"));
+    let st = out.opt_stats.inline.clone();
+    let env = env_with_limits(Limits { fuel_per_call: u64::MAX / 4, max_memory_pages: 4096, ..Limits::default() });
+    let mut rt = match env.host.instantiate(&out.wasm, Grants::all()) {
+        Ok(r) => r,
+        Err(e) => return (Obs { calls: vec![errstr(&e)], live: -9 }, 0, st),
+    };
+    let mut res = Vec::new();
+    let mut fuel = 0u64;
+    for &(name, a) in calls {
+        match rt.call_export(name, &[Value::I32(a)]) {
+            Ok(v) => {
+                fuel += rt.last_fuel_used();
+                res.push(format!("{name}({a})={v:?}"));
+            }
+            Err(e) => {
+                res.push(format!("{name}({a})->{}", errstr(&e)));
+                break;
+            }
+        }
+    }
+    if rt.is_poisoned() {
+        return (Obs { calls: res, live: -1 }, fuel, st);
+    }
+    let _ = rt.collect_cycles();
+    let live = rt.deinit().unwrap_or(-2);
+    (Obs { calls: res, live }, fuel, st)
+}
+
+/// opt 0, opt 1 without the inliner and with it (every site policy, one block and several blocks), in the release and the
+/// debug runtime (`stale_object`): the same observations, no leak, fuel never above the inliner-off arm for the default.
+fn agree(name: &str, src: &str, calls: &[(&str, i32)]) -> oxiscript_ir::inline::InlineStats {
+    let mut stats = oxiscript_ir::inline::InlineStats::default();
+    for debug in [false, true] {
+        let (o0, _, _) = exec(src, 0, InlineOptions::OFF, debug, calls);
+        let (off, f_off, _) = exec(src, 1, InlineOptions::OFF, debug, calls);
+        assert_eq!(o0, off, "{name}: opt 0 against opt 1 without the inliner");
+        for sites in [oxiscript_ir::inline::SitePolicy::Head, oxiscript_ir::inline::SitePolicy::Any] {
+            for multi in [false, true] {
+                let inl = InlineOptions { sites, multi_block: multi, ..InlineOptions::DEFAULT };
+                let (on, f_on, st) = exec(src, 1, inl, debug, calls);
+                assert_eq!(off, on, "{name}: inliner off against on (sites {sites:?}, multi {multi}, debug {debug})");
+                assert!(on.live == 0 || off.live != 0, "{name}: leak with the inliner (sites {sites:?}, multi {multi})");
+                if sites == oxiscript_ir::inline::SitePolicy::Head && !multi {
+                    assert!(f_on <= f_off, "{name}: fuel {f_on} above {f_off} (debug {debug})");
+                    stats.add(&st);
+                }
+            }
+        }
+    }
+    stats
+}
+
+const HEAD: &str = "import { Log } from \"host:log\";\nexport function main(log: Log): void { log.write(2, \"up\"); }\n";
+
 #[test]
-fn micro_fuel() {
-    if std::env::var("OXI_MICRO").is_err() {
-        return;
-    }
-    let src = r#"
-function big(m: u64, neg: bool): i32 {
-  let k: i32 = 0;
-  let x = m;
-  while (x > 0u64) { k = k + 1; x = x / 10u64; }
-  if (neg) { k = k + 1; }
-  return k + 7 * 3 + 2 * 11 + 5 - 4 + 1 + 9 + 8 + 2 * 3;
+fn p2e_accessors_setters_and_chains() {
+    let src = format!(
+        r#"{HEAD}
+class Node {{ v: i32; next: Node | null; constructor(v: i32) {{ this.v = v; this.next = null; }} }}
+function val(n: Node): i32 {{ return n.v; }}
+function setv(n: Node, v: i32): void {{ n.v = v; }}
+function twice(n: Node): i32 {{ return val(n) + val(n); }}
+function mk(v: i32): Node {{ return new Node(v); }}
+function ident(n: Node): Node {{ return n; }}
+struct P {{ x: i32; y: i32; mutating bump(): void {{ this.x += 1; }} }}
+function px(p: P): i32 {{ return p.x; }}
+@host export function f(n: i32): i32 {{
+  const a = mk(n);
+  setv(a, twice(a) + 1);
+  const b = ident(a);
+  let p: P = {{ x: n, y: 2 }};
+  p.bump();
+  p.bump();
+  return val(b) + px(p);
+}}
+"#
+    );
+    let st = agree("accessors", &src, &[("f", 0), ("f", 7), ("f", -3)]);
+    assert!(st.inlined > 0, "nothing was inlined: {st:?}");
 }
-function w(x: i64): i32 {
-  const neg = x < 0;
-  const ax = neg ? -x : x;
-  return big(ax as u64, neg);
+
+#[test]
+fn p2e_cycle_closing_stores_in_small_callees() {
+    // the 8.Perf.2c note: a push or setfield of a value that reaches the receiver, moved into a small callee, must keep
+    // the cycle collectable (no leak after the collection) with the inliner on
+    let src = format!(
+        r#"{HEAD}
+class H {{ items: H[]; next: H | null; tag: i32; constructor(t: i32) {{ this.items = []; this.next = null; this.tag = t; }} }}
+function add(h: H, x: H): void {{ h.items.push(x); }}
+function link(a: H, b: H): void {{ a.next = b; }}
+@host export function f(n: i32): i32 {{
+  const h = new H(n);
+  add(h, h);
+  const a = new H(1);
+  const b = new H(2);
+  link(a, b);
+  link(b, a);
+  let k = 0;
+  for (let i = 0; i < n; i++) {{
+    const c = new H(i);
+    add(c, c);
+    link(c, c);
+    k += c.items.length;
+  }}
+  return h.items.length + k + a.tag;
+}}
+"#
+    );
+    let st = agree("cycles", &src, &[("f", 0), ("f", 5)]);
+    assert!(st.inlined > 0, "nothing was inlined: {st:?}");
 }
-@host export function run(n: i32): i32 {
-  let t = 0;
-  for (let i = 0; i < n; i++) {
-    t = t + w(i as i64) + w(-(i as i64)) + w(1);
-  }
-  return t;
+
+#[test]
+fn p2e_borrowed_load_passed_to_a_small_callee_that_drops_it() {
+    // a count-less load (`a[0]`) passed as a borrowed argument to a callee that overwrites the element and then reads the
+    // parameter: the spliced body must keep the value alive (the debug runtime's `stale_object` check would trap)
+    let src = format!(
+        r#"{HEAD}
+class Box {{ v: i32; constructor(v: i32) {{ this.v = v; }} }}
+function clobber(a: Box[], b: Box): i32 {{ a[0] = new Box(9); return b.v; }}
+function readfirst(a: Box[]): i32 {{ return a[0].v; }}
+@host export function f(n: i32): i32 {{
+  const a: Box[] = [new Box(n)];
+  const r = clobber(a, a[0]);
+  return r * 100 + readfirst(a);
+}}
+"#
+    );
+    agree("borrowed_load", &src, &[("f", 5), ("f", -1)]);
 }
-"#;
-    for pol in [InlineOptions::OFF, InlineOptions::from_env()] {
-        let (o, f, rc, st) = run(src, 1, pol, 1000);
-        eprintln!("MICRO {:?} fuel {f} inlined {} {:?}", pol.max_ops, st.inlined, o);
-    }
+
+#[test]
+fn p2e_traps_in_callees_keep_kind_and_call() {
+    let src = format!(
+        r#"{HEAD}
+function at(a: i32[], i: i32): i32 {{ return a[i]; }}
+function addo(a: i32, b: i32): i32 {{ return a + b; }}
+function div(a: i32, b: i32): i32 {{ return a / b; }}
+@host export function g(n: i32): i32 {{
+  const a: i32[] = [1, 2, 3];
+  return at(a, n);
+}}
+@host export function h(n: i32): i32 {{ return addo(2147483647, n); }}
+@host export function d(n: i32): i32 {{ return div(100, n); }}
+"#
+    );
+    let st = agree("traps", &src, &[("g", 1), ("g", 3), ("h", 0), ("h", 1), ("d", 5), ("d", 0)]);
+    assert!(st.inlined > 0, "nothing was inlined: {st:?}");
+}
+
+#[test]
+fn p2e_exports_closures_and_recursion_stay() {
+    let src = format!(
+        r#"{HEAD}
+function sq(n: i32): i32 {{ return n * n; }}
+@host export function pub(n: i32): i32 {{ return sq(n) + 1; }}
+function fact(n: i32): i32 {{ if (n <= 1) {{ return 1; }} return n * fact(n - 1); }}
+function viaclosure(k: i32): i32 {{ const f = (x: i32): i32 => sq(x) + k; return f(3); }}
+@host export function g(n: i32): i32 {{ return pub(n) + fact(5) + viaclosure(n); }}
+"#
+    );
+    let (_, _, st) = exec(&src, 1, InlineOptions::DEFAULT, false, &[("pub", 4), ("g", 2)]);
+    assert!(st.inlined > 0);
+    agree("exports", &src, &[("pub", 4), ("g", 2)]);
+}
+
+#[test]
+fn p2e_determinism_and_off_switch() {
+    let src = std::fs::read_to_string(root().join("bench/oxiperf/suites/awfy_deltablue/main.oxs")).unwrap();
+    let o = |inl| Options { opt_level: 1, inline: inl, ..Options::default() };
+    let a = compile_program("main", &src, &mut loader(), &interfaces(), &o(InlineOptions::DEFAULT)).unwrap();
+    let b = compile_program("main", &src, &mut loader(), &interfaces(), &o(InlineOptions::DEFAULT)).unwrap();
+    assert_eq!(a.wasm, b.wasm, "the inliner must be deterministic");
+    let off = compile_program("main", &src, &mut loader(), &interfaces(), &o(InlineOptions::OFF)).unwrap();
+    assert_eq!(off.opt_stats.inline.inlined, 0);
+    assert!(a.opt_stats.inline.inlined > 0);
+    // opt 0 never inlines
+    let z = compile_program("main", &src, &mut loader(), &interfaces(), &Options { opt_level: 0, inline: InlineOptions::DEFAULT, ..Options::default() }).unwrap();
+    assert_eq!(z.opt_stats.inline.inlined, 0);
 }

@@ -7,18 +7,33 @@
 //! # What is inlined
 //!
 //! A `call` of a function `g` that
-//! * has a single block that ends in `ret` (so the splice does not split the caller's block: pair elision
-//!   `try_pair` works inside one block, and a split would make the caller's `retain x; call; release x` pairs
-//!   unremovable),
+//! * has a single reachable block that ends in `ret` (the lowering appends unreachable `dead` blocks to every function;
+//!   they are ignored), so the splice does not split the caller's block: pair elision `try_pair` works inside one
+//!   block, and a split would make the caller's `retain x; call; release x` pairs unremovable. Callees of several
+//!   blocks are implemented too, but only behind [`InlineOptions::multi_block`] (off): see the fuel section;
 //! * is small (at most [`InlineOptions::max_ops`] instructions, measured after `g` itself had its callees inlined),
 //! * is not recursive (not in a call-graph cycle, not self-recursive),
-//! * is not exported (nor `lw.itoa`, which the code generator replaces by a runtime call, nor an `async.*` thunk), carries no attribute (so no split-generated async body, no `uncharged` body, no isolate
-//!   entry, nothing the host or the scheduler names), and contains no raw memory op, `refine` or refined type;
+//! * is not exported (nor `lw.itoa`, which the code generator replaces by a runtime call, nor an `async.*` thunk), carries
+//!   no attribute (so no split-generated async body, no `uncharged` body, no isolate entry, nothing the host or the
+//!   scheduler names), and contains no raw memory op, `refine` or refined type;
 //! * does not test `is_unique` on a borrowed parameter (the protective `retain` below would change the answer).
 //!
 //! Nothing is ever deleted: the callee stays in the module (exports, `closure.new` targets, `#isolates` and the
 //! host name functions by symbol). Callers that are split-generated async bodies, `uncharged` bodies or that contain
 //! an `await` terminator are left alone, and a module in the pre-split form is not inlined at all.
+//!
+//! # Fuel (why the site policy exists)
+//!
+//! wasmi charges the whole static cost of a region (function body, `loop`, the then-part of an `if`, an `else`) when
+//! it is entered, whether or not the rest of the region runs (`docs/stages/8.2b/fuel-calibration.md` 5a). Operators
+//! that the code generator places after a conditional exit of their region are therefore paid for on the paths that
+//! leave early. A call costs its operators only when it runs; the same operators spliced behind such an exit cost
+//! on every path (awfy_queens: +93 % fuel when `setRowColumn` was inlined after the `if (!free) continue` guard).
+//! [`crate::layout::fuel_positions`] replays the code generator's structure and the default [`SitePolicy::Head`]
+//! inlines only calls that run whenever their region is entered. Splicing a callee of one block does not change the
+//! caller's control-flow graph, so the answer computed before the splice holds after it; splicing several blocks
+//! does (the dominator subtree sizes decide which arm of a `br_if` becomes the `if`), which is why that form is
+//! experimental.
 //!
 //! # Ownership
 //!
@@ -46,7 +61,7 @@ use crate::types::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Default size threshold (instructions of the callee), decided by the sweep in `docs/stages/8.Perf/perf2e.md`.
-pub const DEFAULT_MAX_OPS: usize = 24;
+pub const DEFAULT_MAX_OPS: usize = 16;
 
 /// Switches of the inliner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +74,10 @@ pub struct InlineOptions {
     pub max_block: usize,
     /// Where in the structure of the caller a call may be inlined (see [`SitePolicy`]).
     pub sites: SitePolicy,
+    /// Also inline callees of several blocks (experimental, off by default: splitting the caller's block changes the
+    /// dominator subtree sizes that decide which arm of a `br_if` becomes the `if`, so code that sat in its own wasmi
+    /// region can move behind a guard in the function region and cost fuel; `docs/stages/8.Perf/perf2e.md`).
+    pub multi_block: bool,
 }
 
 /// Which call sites may be inlined, by their place in the structure the code generator gives the caller
@@ -75,8 +94,8 @@ pub enum SitePolicy {
 }
 
 impl InlineOptions {
-    pub const OFF: InlineOptions = InlineOptions { max_ops: 0, max_growth: 0, max_block: 0, sites: SitePolicy::Any };
-    pub const DEFAULT: InlineOptions = InlineOptions { max_ops: DEFAULT_MAX_OPS, max_growth: 400, max_block: 3000, sites: SitePolicy::LoopTest };
+    pub const OFF: InlineOptions = InlineOptions { max_ops: 0, max_growth: 0, max_block: 0, sites: SitePolicy::Any, multi_block: false };
+    pub const DEFAULT: InlineOptions = InlineOptions { max_ops: DEFAULT_MAX_OPS, max_growth: 400, max_block: 3000, sites: SitePolicy::Head, multi_block: false };
 
     pub fn enabled(&self) -> bool {
         self.max_ops > 0
@@ -89,6 +108,7 @@ impl InlineOptions {
             Some(n) => InlineOptions { max_ops: n, ..InlineOptions::DEFAULT },
             None => InlineOptions::DEFAULT,
         };
+        o.multi_block = std::env::var("OXI_INLINE_MULTI").is_ok_and(|v| v == "1");
         match std::env::var("OXI_INLINE_SITES").as_deref() {
             Ok("any") => o.sites = SitePolicy::Any,
             Ok("loop") => o.sites = SitePolicy::LoopTest,
@@ -224,51 +244,77 @@ fn call_graph(m: &Module, func_ix: &BTreeMap<String, usize>) -> (Vec<usize>, Vec
     (order, cyclic)
 }
 
-/// Does `g` qualify as a callee (everything but the size, which the caller loop checks)?
-fn callee_shape_ok(g: &Func) -> bool {
-    if g.export || !g.attrs.is_empty() || g.blocks.is_empty() {
-        return false;
+/// The part of a callee that is inlined: its reachable blocks (the lowering appends unreachable `dead` blocks to every
+/// function) and its size.
+#[derive(Clone)]
+struct Shape {
+    /// Reachable blocks, ascending; the entry block is first.
+    blocks: Vec<usize>,
+    /// Instructions plus one per extra block.
+    size: usize,
+    /// One reachable block that ends in `ret`: the body is spliced into the caller's block without splitting it.
+    single: bool,
+}
+
+/// Does `g` qualify as a callee (everything but the size limit, which the caller loop checks)?
+fn callee_shape(g: &Func) -> Option<Shape> {
+    if g.export || !g.attrs.is_empty() || g.blocks.is_empty() || !g.blocks[0].params.is_empty() {
+        return None;
     }
     // the code generator replaces a call of `lw.itoa` by the runtime's `oxi_str_from_i64` (8.Perf slice 1): the body
     // must stay behind that call, and the scheduler's thunks (`async.*`) are known to the backend by name
     if g.name == "lw.itoa" || g.name.starts_with("async.") {
-        return false;
+        return None;
     }
-    let b = &g.blocks[0];
-    // the lowering appends unreachable `dead` blocks to every function; only the entry block may be reachable
-    if !matches!(b.term, Terminator::Ret(_)) || !b.params.is_empty() {
-        return false;
+    if g.values.iter().any(|v| ty_has_refined(&v.ty)) {
+        return None;
     }
-    if g.values.iter().any(|v| matches!(v.ty, Ty::Refined(..)) || ty_has_refined(&v.ty)) {
-        return false;
-    }
-    let mut borrowed_root: BTreeSet<u32> = g.params.iter().filter(|p| !p.own).map(|p| p.value.0).collect();
-    let mut defined: BTreeSet<u32> = g.params.iter().map(|p| p.value.0).collect();
-    for inst in &b.insts {
-        if inst.op.operands().iter().any(|v| !defined.contains(&v.0)) {
-            return false;
-        }
-        defined.extend(inst.results.iter().map(|r| r.0));
-        match &inst.op {
-            Op::Intrinsic { .. } | Op::Load { .. } | Op::Store { .. } | Op::Refine { .. } | Op::AssertFact { .. } => return false,
-            // aliases keep the root
-            Op::Opt { val } | Op::Unopt { val } => {
-                if borrowed_root.contains(&val.0) {
-                    if let Some(r) = inst.results.first() {
-                        borrowed_root.insert(r.0);
-                    }
-                }
+    // reachable blocks
+    let mut seen = vec![false; g.blocks.len()];
+    let mut work = vec![0usize];
+    seen[0] = true;
+    while let Some(bi) = work.pop() {
+        for t in g.blocks[bi].term.targets() {
+            let tb = t.block.0 as usize;
+            if tb < seen.len() && !seen[tb] {
+                seen[tb] = true;
+                work.push(tb);
             }
-            Op::IsUnique { obj } if borrowed_root.contains(&obj.0) => return false,
+        }
+    }
+    let blocks: Vec<usize> = (0..g.blocks.len()).filter(|&i| seen[i]).collect();
+    let mut has_ret = false;
+    let mut size = blocks.len() - 1;
+    let mut borrowed_root: BTreeSet<u32> = g.params.iter().filter(|p| !p.own).map(|p| p.value.0).collect();
+    for &bi in &blocks {
+        let b = &g.blocks[bi];
+        match &b.term {
+            Terminator::Await { .. } => return None,
+            Terminator::Ret(_) => has_ret = true,
             _ => {}
         }
-    }
-    if let Terminator::Ret(vs) = &b.term {
-        if vs.iter().any(|v| !defined.contains(&v.0)) {
-            return false;
+        size += b.insts.len();
+        for inst in &b.insts {
+            match &inst.op {
+                Op::Intrinsic { .. } | Op::Load { .. } | Op::Store { .. } | Op::Refine { .. } | Op::AssertFact { .. } => return None,
+                // aliases keep the root
+                Op::Opt { val } | Op::Unopt { val } => {
+                    if borrowed_root.contains(&val.0) {
+                        if let Some(r) = inst.results.first() {
+                            borrowed_root.insert(r.0);
+                        }
+                    }
+                }
+                Op::IsUnique { obj } if borrowed_root.contains(&obj.0) => return None,
+                _ => {}
+            }
         }
     }
-    true
+    if !has_ret {
+        return None;
+    }
+    let single = blocks.len() == 1 && matches!(g.blocks[0].term, Terminator::Ret(_));
+    Some(Shape { blocks, size, single })
 }
 
 fn ty_has_refined(t: &Ty) -> bool {
@@ -310,17 +356,27 @@ fn subst_terminator(t: &mut Terminator, f: &impl Fn(ValueId) -> ValueId) {
     }
 }
 
-/// Replace the call at each site by the body of its callee (sites in descending position order; the results are
-/// renamed at the end). Returns the instructions added.
-fn apply_sites(f: &mut Func, callees: &[&Func], sites: &[Site], needs: &[&[bool]], tag: &mut usize) -> usize {
+fn unique_name(names: &mut BTreeSet<String>, base: String) -> String {
+    let mut name = base;
+    while !names.insert(name.clone()) {
+        name.push('_');
+    }
+    name
+}
+
+/// Replace the call at each site by the body of its callee (sites in descending position order, so the positions of
+/// the sites still to do stay valid; the results of single-block splices are renamed at the end). Returns the
+/// instructions added.
+fn apply_sites(f: &mut Func, callees: &[(&Func, &Shape)], sites: &[Site], needs: &[&[bool]], tag: &mut usize) -> usize {
     let mut names: BTreeSet<String> = f.values.iter().map(|v| v.name.clone()).collect();
+    let mut labels: BTreeSet<String> = f.blocks.iter().map(|b| b.label.clone()).collect();
     let mut subst: BTreeMap<u32, ValueId> = BTreeMap::new();
     let mut added = 0usize;
     let mut order: Vec<usize> = (0..sites.len()).collect();
     order.sort_by(|&a, &b| (sites[b].block, sites[b].inst).cmp(&(sites[a].block, sites[a].inst)));
     for si in order {
         let s = sites[si];
-        let g = callees[si];
+        let (g, shape) = callees[si];
         let call = f.blocks[s.block].insts[s.inst].clone();
         let Op::Call { args, .. } = &call.op else { unreachable!("a site is a call") };
         *tag += 1;
@@ -329,45 +385,122 @@ fn apply_sites(f: &mut Func, callees: &[&Func], sites: &[Site], needs: &[&[bool]
         for (p, a) in g.params.iter().zip(args) {
             map[p.value.0 as usize] = Some(*a);
         }
-        let mut body: Vec<Inst> = Vec::with_capacity(g.blocks[0].insts.len() + 4);
-        // the protective pairs of the borrowed managed parameters
-        let mut pairs: Vec<ValueId> = Vec::new();
-        for ((p, a), need) in g.params.iter().zip(args).zip(needs[si]) {
-            if !p.own && *need && g.ty(p.value).is_managed() && !pairs.contains(a) {
-                pairs.push(*a);
-            }
-        }
-        for a in &pairs {
-            body.push(Inst { results: vec![], op: Op::Retain { val: *a }, loc: call.loc.clone() });
-        }
-        for inst in &g.blocks[0].insts {
-            let mut op = inst.op.clone();
-            for o in op.operands_mut() {
-                *o = map[o.0 as usize].expect("callee operand defined before use");
-            }
-            let mut results = Vec::with_capacity(inst.results.len());
-            for r in &inst.results {
-                let info = g.value(*r);
-                let mut name = format!("i{t}.{}", info.name);
-                while !names.insert(name.clone()) {
-                    name.push('_');
+        let new_id = |f: &mut Func, names: &mut BTreeSet<String>, info: &ValueInfo| -> ValueId {
+            let id = ValueId(u32::try_from(f.values.len()).expect("value count"));
+            f.values.push(ValueInfo { name: unique_name(names, format!("i{t}.{}", info.name)), ty: info.ty.clone() });
+            id
+        };
+        if shape.single {
+            // the protective pairs of the borrowed managed parameters
+            let mut pairs: Vec<ValueId> = Vec::new();
+            for ((p, a), need) in g.params.iter().zip(args).zip(needs[si]) {
+                if !p.own && *need && g.ty(p.value).is_managed() && !pairs.contains(a) {
+                    pairs.push(*a);
                 }
-                let id = ValueId(u32::try_from(f.values.len()).expect("value count"));
-                f.values.push(ValueInfo { name, ty: info.ty.clone() });
-                map[r.0 as usize] = Some(id);
-                results.push(id);
             }
-            body.push(Inst { results, op, loc: inst.loc.clone() });
+            let mut body: Vec<Inst> = Vec::with_capacity(g.blocks[0].insts.len() + 4);
+            for a in &pairs {
+                body.push(Inst { results: vec![], op: Op::Retain { val: *a }, loc: call.loc.clone() });
+            }
+            for inst in &g.blocks[0].insts {
+                let mut op = inst.op.clone();
+                for o in op.operands_mut() {
+                    *o = map[o.0 as usize].expect("callee operand defined before use");
+                }
+                let mut results = Vec::with_capacity(inst.results.len());
+                for r in &inst.results {
+                    let id = new_id(f, &mut names, g.value(*r));
+                    map[r.0 as usize] = Some(id);
+                    results.push(id);
+                }
+                body.push(Inst { results, op, loc: inst.loc.clone() });
+            }
+            let Terminator::Ret(rets) = &g.blocks[0].term else { unreachable!("callee shape") };
+            for (r, v) in call.results.iter().zip(rets) {
+                subst.insert(r.0, map[v.0 as usize].expect("ret operand defined"));
+            }
+            for a in &pairs {
+                body.push(Inst { results: vec![], op: Op::Release { val: *a }, loc: call.loc.clone() });
+            }
+            added += body.len().saturating_sub(1);
+            f.blocks[s.block].insts.splice(s.inst..=s.inst, body);
+            continue;
         }
-        let Terminator::Ret(rets) = &g.blocks[0].term else { unreachable!("callee shape") };
-        for (r, v) in call.results.iter().zip(rets) {
-            subst.insert(r.0, map[v.0 as usize].expect("ret operand defined"));
+        // several blocks: the caller's block is split at the call; the callee's blocks are appended, a `ret` becomes
+        // a branch to the continuation, whose parameters are the call's results
+        let base = f.blocks.len();
+        let mut bmap: BTreeMap<usize, BlockId> = BTreeMap::new();
+        for (k, &gb) in shape.blocks.iter().enumerate() {
+            bmap.insert(gb, BlockId(u32::try_from(base + k).expect("block count")));
         }
-        for a in &pairs {
-            body.push(Inst { results: vec![], op: Op::Release { val: *a }, loc: call.loc.clone() });
+        let cont = BlockId(u32::try_from(base + shape.blocks.len()).expect("block count"));
+        // every value the callee defines gets its caller id first (a block may use a value defined in a later one)
+        for &gb in &shape.blocks {
+            let b = &g.blocks[gb];
+            for p in &b.params {
+                let id = new_id(f, &mut names, g.value(*p));
+                map[p.0 as usize] = Some(id);
+            }
+            for inst in &b.insts {
+                for r in &inst.results {
+                    let id = new_id(f, &mut names, g.value(*r));
+                    map[r.0 as usize] = Some(id);
+                }
+            }
         }
-        added += body.len().saturating_sub(1);
-        f.blocks[s.block].insts.splice(s.inst..=s.inst, body);
+        let mv = |v: ValueId| map[v.0 as usize].expect("callee value defined");
+        let mut new_blocks: Vec<Block> = Vec::with_capacity(shape.blocks.len() + 1);
+        for &gb in &shape.blocks {
+            let b = &g.blocks[gb];
+            let insts: Vec<Inst> = b
+                .insts
+                .iter()
+                .map(|inst| {
+                    let mut op = inst.op.clone();
+                    for o in op.operands_mut() {
+                        *o = mv(*o);
+                    }
+                    Inst { results: inst.results.iter().map(|r| mv(*r)).collect(), op, loc: inst.loc.clone() }
+                })
+                .collect();
+            let mut term = b.term.clone();
+            let ret_loc = b.term_loc.clone();
+            match &mut term {
+                Terminator::Ret(vs) => {
+                    let args: Vec<ValueId> = vs.iter().map(|v| mv(*v)).collect();
+                    term = Terminator::Br(Target { block: cont, args });
+                }
+                other => {
+                    subst_terminator(other, &mv);
+                    for tg in other.targets_mut() {
+                        tg.block = bmap[&(tg.block.0 as usize)];
+                    }
+                }
+            }
+            new_blocks.push(Block {
+                label: unique_name(&mut labels, format!("i{t}.{}", b.label)),
+                params: b.params.iter().map(|p| mv(*p)).collect(),
+                borrowed: b.borrowed.clone(),
+                insts,
+                term,
+                term_loc: ret_loc,
+            });
+        }
+        let blk = &mut f.blocks[s.block];
+        let post: Vec<Inst> = blk.insts.split_off(s.inst + 1);
+        blk.insts.pop();
+        let old_term = std::mem::replace(&mut blk.term, Terminator::Br(Target { block: bmap[&0], args: vec![] }));
+        let old_term_loc = std::mem::replace(&mut blk.term_loc, call.loc.clone());
+        new_blocks.push(Block {
+            label: unique_name(&mut labels, format!("i{t}.cont")),
+            params: call.results.clone(),
+            borrowed: vec![false; call.results.len()],
+            insts: post,
+            term: old_term,
+            term_loc: old_term_loc,
+        });
+        added += g.blocks.len().min(shape.size);
+        f.blocks.extend(new_blocks);
     }
     if !subst.is_empty() {
         let resolve = |v: ValueId| -> ValueId {
@@ -411,10 +544,9 @@ pub fn run(m: &mut Module, o: &InlineOptions) -> InlineStats {
     }
     let (order, cyclic) = call_graph(m, &func_ix);
     // callee candidates, decided lazily (a callee is final once its own callees were processed)
-    let mut ok_callee: Vec<Option<bool>> = vec![None; m.funcs.len()];
+    let mut shapes: Vec<Option<Option<Shape>>> = vec![None; m.funcs.len()];
     let mut ctx: Option<(TypeGraph, Vec<Vec<u64>>)> = None;
     let mut tag = 0usize;
-    let dbg_limit = std::env::var("OXI_INLINE_LIMIT").ok().and_then(|v| v.parse::<usize>().ok());
     for fi in order {
         if caller_excluded(&m.funcs[fi]) {
             continue;
@@ -439,9 +571,12 @@ pub fn run(m: &mut Module, o: &InlineOptions) -> InlineStats {
                     if g.params.len() != args.len() {
                         continue;
                     }
-                    let good = *ok_callee[ci].get_or_insert_with(|| callee_shape_ok(g));
-                    let size = g.blocks[0].insts.len();
-                    if !good || size > o.max_ops || size > budget || block_len + size > o.max_block {
+                    let Some(shape) = shapes[ci].get_or_insert_with(|| callee_shape(g)).as_ref() else { continue };
+                    let size = shape.size;
+                    if !shape.single && !o.multi_block {
+                        continue;
+                    }
+                    if size > o.max_ops || size > budget || (shape.single && block_len + size > o.max_block) {
                         continue;
                     }
                     if o.sites != SitePolicy::Any {
@@ -453,14 +588,10 @@ pub fn run(m: &mut Module, o: &InlineOptions) -> InlineStats {
                             continue;
                         }
                     }
-                    if dbg_limit.is_some_and(|l| stats.inlined + sites.len() >= l) {
-                        continue;
-                    }
-                    if std::env::var_os("OXI_INLINE_TRACE").is_some() {
-                        eprintln!("INLINE #{} {} <- {} ({} ops) in block {}", stats.inlined + sites.len() + 1, f.name, g.name, size, b.label);
-                    }
                     budget -= size;
-                    block_len += size;
+                    if shape.single {
+                        block_len += size;
+                    }
                     sites.push(Site { block: bi, inst: ii, callee: ci });
                 }
             }
@@ -505,7 +636,22 @@ pub fn run(m: &mut Module, o: &InlineOptions) -> InlineStats {
             per_site
         };
         let consistent = |g: &Func| -> bool { Model::with_drops(m, g, tg, &func_ix, drops).entry_states().is_ok() };
-        let callees: Vec<&Func> = sites.iter().map(|s| &m.funcs[s.callee]).collect();
+        // a protective pair around a spliced body that is split over several blocks could never be removed again
+        // (the elision works inside one block): such a site is left alone
+        let keep: Vec<bool> = sites
+            .iter()
+            .zip(&needs)
+            .map(|(s, n)| shapes[s.callee].as_ref().and_then(Option::as_ref).is_some_and(|sh| sh.single || !n.iter().any(|b| *b)))
+            .collect();
+        let sites: Vec<Site> = sites.into_iter().zip(&keep).filter(|(_, k)| **k).map(|(s, _)| s).collect();
+        let needs: Vec<Vec<bool>> = needs.into_iter().zip(&keep).filter(|(_, k)| **k).map(|(n, _)| n).collect();
+        if sites.is_empty() {
+            continue;
+        }
+        let callees: Vec<(&Func, &Shape)> = sites
+            .iter()
+            .map(|s| (&m.funcs[s.callee], shapes[s.callee].as_ref().and_then(Option::as_ref).expect("shape")))
+            .collect();
         let need_refs: Vec<&[bool]> = needs.iter().map(Vec::as_slice).collect();
         let mut all = f0.clone();
         let added = apply_sites(&mut all, &callees, &sites, &need_refs, &mut tag);
@@ -539,7 +685,7 @@ pub fn run(m: &mut Module, o: &InlineOptions) -> InlineStats {
             stats.ops_added += add;
             m.funcs[fi] = g;
             // the callee decisions of the callers are unaffected by this function growing, except its own shape
-            ok_callee[fi] = None;
+            shapes[fi] = None;
         }
     }
     stats
