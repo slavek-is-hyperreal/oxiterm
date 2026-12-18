@@ -384,6 +384,40 @@ fn parse_script_tag(attr_slice: &str, body: Option<&str>) -> Result<ScriptTag> {
 /// Parser for the THTML markup dialect.
 pub struct THTMLParser;
 
+/// Deepest element nesting the parser accepts. The parser, the table lowering, the cascade and the
+/// layout all recurse over the tree, so an unbounded depth can exhaust a thread stack. 128 is far
+/// above the pages in this repository (the deepest nests 8 levels) and still parses, lays out and
+/// renders in a debug build on a 2 MiB stack (a limit of 256 did not).
+pub const MAX_NESTING_DEPTH: u32 = 128;
+
+thread_local! {
+    static NESTING_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static NESTING_EXCEEDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Counts the open elements of the current parse; `enter` refuses level `MAX_NESTING_DEPTH + 1`.
+struct DepthGuard;
+
+impl DepthGuard {
+    fn enter() -> Option<Self> {
+        NESTING_DEPTH.with(|d| {
+            if d.get() >= MAX_NESTING_DEPTH {
+                NESTING_EXCEEDED.with(|f| f.set(true));
+                None
+            } else {
+                d.set(d.get() + 1);
+                Some(DepthGuard)
+            }
+        })
+    }
+}
+
+impl Drop for DepthGuard {
+    fn drop(&mut self) {
+        NESTING_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    }
+}
+
 type ParseResult<'a, T> = IResult<&'a str, T, VerboseError<&'a str>>;
 
 /// Marks an author-written `src="canvas:"` (any case) until validation refuses the page.
@@ -412,7 +446,12 @@ impl THTMLParser {
             doc.push_script(script);
         }
         
-        let (_, nodes) = Self::parse_nodes(&cleaned_html)
+        NESTING_EXCEEDED.with(|f| f.set(false));
+        let parsed = Self::parse_nodes(&cleaned_html);
+        if NESTING_EXCEEDED.with(|f| f.replace(false)) {
+            return Err(anyhow!("THTML Parse Error: elements are nested more than {MAX_NESTING_DEPTH} levels deep"));
+        }
+        let (_, nodes) = parsed
             .map_err(|e| anyhow!("THTML Parse Error at: {}", match e {
                 nom::Err::Error(ve) | nom::Err::Failure(ve) => {
                     let mut err_msg = String::new();
@@ -602,6 +641,17 @@ impl THTMLParser {
     }
 
     fn parse_element(input: &str) -> ParseResult<'_, ParsedNode> {
+        let Some(_depth) = DepthGuard::enter() else {
+            // Markup nested deeper than `MAX_NESTING_DEPTH` is refused as a whole page. The flag is
+            // checked after the parse, because a failing child is otherwise read as text by its parent.
+            return Err(nom::Err::Failure(VerboseError {
+                errors: vec![(input, VerboseErrorKind::Context("elements nested too deeply"))],
+            }));
+        };
+        Self::parse_element_at_depth(input)
+    }
+
+    fn parse_element_at_depth(input: &str) -> ParseResult<'_, ParsedNode> {
         let (input, _) = multispace0(input)?;
         let (input, _) = context("Opening bracket", nom_char('<'))(input)?;
         // `<canvas>` (host:canvas@1) is an `<img>` whose source is the reserved `canvas:` scheme: it
