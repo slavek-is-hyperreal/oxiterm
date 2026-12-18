@@ -319,7 +319,7 @@ export function main(log: Log): void {
 #[test]
 fn p51_convention_10_loads_are_retained_before_the_clobbering_call() {
     // `use(b.s, b)`: the field value must be retained at the load, before `clobber` can overwrite the field
-    let out = compile_full(&prog(
+    let out = compile_full_noinline(&prog(
         r#"
 class Box { s: string; constructor(s: string) { this.s = s; } }
 function clobber(b: Box): void { b.s = "second" + "-value"; }

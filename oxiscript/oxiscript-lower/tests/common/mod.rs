@@ -91,6 +91,27 @@ pub fn compile_with_mode(src: &str, runtime: oxiscript_wasm::RuntimeMode, debug_
     .unwrap_or_else(|e| panic!("compile ({runtime:?}, debug={debug_runtime}) failed:\n{e}\n--- source ---\n{src}"))
 }
 
+/// [`compile_full`] without the small-function inliner (8.Perf.2e), for tests that read the shape the lowering gave a
+/// function (a call the test looks for, a count of one instruction).
+pub fn compile_full_noinline(src: &str) -> CompileOutput {
+    let (runtime, debug_runtime) = test_runtime();
+    compile_program(
+        "",
+        src,
+        &mut oxiscript_check::NoLoader,
+        &interfaces(),
+        &Options {
+            target: test_target(),
+            runtime,
+            debug_runtime,
+            rust: oxiscript_check::RustPolicy::allow(["regex", "miniz", "json"]),
+            inline: oxiscript_ir::inline::InlineOptions::OFF,
+            ..Options::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("compile failed:\n{e}\n--- source ---\n{src}"))
+}
+
 pub fn compile_full(src: &str) -> CompileOutput {
     let (runtime, debug_runtime) = test_runtime();
     compile_program(

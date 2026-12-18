@@ -44,10 +44,18 @@ fn errstr(e: &Error) -> String {
 }
 
 fn run(src: &str, opt: u8, inl: InlineOptions, n: i32) -> (Obs, u64, (usize, usize), oxiscript_ir::inline::InlineStats) {
+    let (o, f, rc, st, _, _) = run_full(src, opt, inl, n);
+    (o, f, rc, st)
+}
+
+/// Also: the wasm bytes and the largest frame (values) of any function.
+fn run_full(src: &str, opt: u8, inl: InlineOptions, n: i32) -> (Obs, u64, (usize, usize), oxiscript_ir::inline::InlineStats, Vec<u8>, Vec<u32>) {
     let out = compile_program("main", src, &mut loader(), &interfaces(), &opts(opt, inl)).unwrap_or_else(|e| panic!("compile opt{opt}: {e}"));
     let env = env_with_limits(Limits { fuel_per_call: u64::MAX / 4, max_memory_pages: 4096, ..Limits::default() });
     let rc = (out.opt_stats.retains_after, out.opt_stats.releases_after);
     let st = out.opt_stats.inline.clone();
+    let frame = oxiscript_wasm::frame::frame_values(&out.wasm).unwrap_or_default();
+    let wasm = out.wasm.clone();
     let mut rt = env.host.instantiate(&out.wasm, Grants::all()).unwrap_or_else(|e| panic!("instantiate: {e}"));
     let mut calls = Vec::new();
     let mut fuel = 0u64;
@@ -60,7 +68,7 @@ fn run(src: &str, opt: u8, inl: InlineOptions, n: i32) -> (Obs, u64, (usize, usi
     }
     let _ = rt.collect_cycles();
     let live = rt.deinit().unwrap_or(-2);
-    (Obs { calls, live }, fuel, rc, st)
+    (Obs { calls, live }, fuel, rc, st, wasm, frame)
 }
 
 const PORTS: &[(&str, i32)] = &[
@@ -107,8 +115,8 @@ fn inliner_on_the_oxiperf_workloads() {
         }
         let src = std::fs::read_to_string(root().join("bench/oxiperf/suites").join(id).join("main.oxs")).unwrap();
         let (o0, f0, _, _) = run(&src, 0, InlineOptions::OFF, n);
-        let (off, f_off, rc_off, _) = run(&src, 1, InlineOptions::OFF, n);
-        let (onr, f_on, rc_on, st) = run(&src, 1, on, n);
+        let (off, f_off, rc_off, _, w_off, fr_off) = run_full(&src, 1, InlineOptions::OFF, n);
+        let (onr, f_on, rc_on, st, w_on, fr_on) = run_full(&src, 1, on, n);
         assert_eq!(o0, off, "{id}: opt 0 vs opt 1 (inliner off)");
         assert_eq!(off, onr, "{id}: inliner off vs on");
         assert_eq!(onr.live, 0, "{id}: leak");
@@ -117,10 +125,12 @@ fn inliner_on_the_oxiperf_workloads() {
             violations += 1;
         }
         assert!(f_off <= f0, "{id}: fuel {f_off} > opt 0 {f0}");
+        let grown: Vec<(i64, i64)> = fr_off.iter().zip(&fr_on).filter(|(a, b)| a != b).map(|(a, b)| (i64::from(*a), i64::from(*b))).collect();
+        let _ = (&w_off, &w_on);
         sum_off = (sum_off.0 + rc_off.0, sum_off.1 + rc_off.1, sum_off.2 + f_off);
         sum_on = (sum_on.0 + rc_on.0, sum_on.1 + rc_on.1, sum_on.2 + f_on);
         eprintln!(
-            "PERF2E {id:16} RC off {:3}/{:3} on {:3}/{:3} | sites {:4} inlined {:4} (+{:4} ops, retried {}, refused {}, site-refused {}) | fuel opt0 {f0} off {f_off} on {f_on} ({:+.1}%)",
+            "PERF2E {id:16} RC off {:3}/{:3} on {:3}/{:3} | sites {:4} inlined {:4} (+{:4} ops, retried {}, refused {}, site-refused {}) | fuel opt0 {f0} off {f_off} on {f_on} ({:+.1}%) | frames: grown functions {} (largest growth {}, largest grown frame {}) of {}",
             rc_off.0,
             rc_off.1,
             rc_on.0,
@@ -131,7 +141,11 @@ fn inliner_on_the_oxiperf_workloads() {
             st.retried,
             st.refused,
             st.site_refused,
-            100.0 * (f_on as f64 - f_off as f64) / f_off.max(1) as f64
+            100.0 * (f_on as f64 - f_off as f64) / f_off.max(1) as f64,
+            grown.len(),
+            grown.iter().map(|(a, b)| b - a).max().unwrap_or(0),
+            grown.iter().map(|(_, b)| *b).max().unwrap_or(0),
+            fr_on.len()
         );
     }
     assert_eq!(violations, 0, "fuel above the inliner-off arm");
