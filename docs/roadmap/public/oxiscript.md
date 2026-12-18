@@ -97,7 +97,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.Widen | Safe number widening | A smaller number type is accepted where a larger one is expected when no value can be lost, so fewer manual conversions are needed. |
 | 8.Lim | Asking for more resources | A program can say how much computing time and memory it needs; whoever runs it decides whether to allow it, and can switch the step limit off for trusted programs. |
 | 8.Spec | Spec and docs repair | Documentation and specification inconsistencies found in earlier stages are corrected. |
-| 8.IR2 | OxiIR v2 | A new version of the compiler's inner language (OxiIR) that knows how long each value lives, where an async function pauses, and which facts the compiler has proven. Planned right after the async release; programs keep the same results. |
+| 8.IR2 | OxiIR v2 | A new version of the compiler's inner language (OxiIR) that knows how long each value lives, where an async function pauses, and which facts the compiler has proven. Done on the development branch (2026-12-18): seven slices and an attack round; programs keep the same results, the interpreter runs several of them faster. |
 | 8.Sec | Security hardening | Fixes for weaknesses found by attack reviews, such as unsafe characters in error messages. |
 | 8.Lim2 | Measured limits with a warning | Measure a program on typical data, get suggested limits, and receive a warning before a limit stops it; the host decides how to deliver the warning (for example by e-mail). |
 | 8.Msg | Compiler messages in Polish | Error messages of the compiler shown in Polish on the Polish site, playground and course; the tools keep English. |

@@ -267,7 +267,7 @@ One row per stage; the status column uses only `done`, `in-progress`, `todo`, `i
 | 8.OB | todo (blocked on the owner) | — | OxiBench: agent usability benchmark |
 | 8.4a | done | 2026-12-09, 5c07cdb | Async specification |
 | 8.4 | todo | — | Concurrency and ecosystem |
-| 8.IR2 | in-progress | — | OxiIR v2: liveness, suspension points and facts for native code |
+| 8.IR2 | done | 2026-12-18, cfdb84a2 | OxiIR v2: liveness, suspension points and facts for native code |
 | 8.Capsule | in-progress | — | OxiCapsule: code in any language in a sealed capsule |
 | 8.5 | todo | — | Safety profile |
 | 8.6 | idea | — | Wasm exception handling |
@@ -815,7 +815,7 @@ Design: `docs/research/oxiscript-simd-gpu-design.md` and its verification ledger
 - Gate: parallel results identical to sequential on the corpus; BAD ACTOR on isolate escape. Depends on: [8.2b](#s-8-2b), [8.4a](#s-8-4a) (owner 2026-12-09: the dependency on 8.3b, the auto-vectoriser, is removed: isolates and channels do not need vectorisation). Status: todo.
 
 <a id="s-8-ir2"></a>
-#### 8.IR2 OxiIR v2: liveness, suspension points and facts for native code (in-progress: spec accepted 2026-12-13; owner 2026-12-12, D-65)
+#### 8.IR2 OxiIR v2: liveness, suspension points and facts for native code (done on `dev` 2026-12-18: slices S1-S7 and BAD ACTOR round 1, seven findings fixed; spec accepted 2026-12-13; owner 2026-12-12, D-65)
 
 - Why: the 8.4 async wave (steps A3, F1, F2) worked around what OxiIR v1 cannot say. Local reuse by liveness runs on finished Wasm bytes after the peephole and rests on "a definition comes before its uses in code order"; async is lowered to frame structs and poll/cancel functions, so optimisations and bug shapes over OxiIR ([8.S4c](#s-8-s4)) do not see where a program suspends; [8.Direct](#s-8-direct) needs facts that are lost on the way to Wasm.
 - Scope: (1) value liveness and slot allocation in the IR, replacing the Wasm-byte pass of F1 (`oxiscript-wasm/src/localalloc.rs`) and usable by every backend; (2) suspension and resumption as explicit IR operations (the `Terminator::Await` slot kept by [8.4a](#s-8-4a)), lowered to the same frames as today; (3) annotations for facts: arrays that cannot overlap, bounds proven in range, exact types; (4) text form `oxiir 2`, the parser still reads `oxiir 1`; verifier rules for every new construct. Proposed for the same wave: fuel cost table v3 with region-entry charging (fuel calibration study of [8.2b](#s-8-2b), section 5b), so units agree between engines without calibration.

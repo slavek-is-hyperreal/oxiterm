@@ -97,7 +97,7 @@ Stages: 8.5, 8.6, 8.Repo
 | 8.Widen | Bezpieczne rozszerzanie liczb | Mniejszy typ liczbowy jest przyjmowany tam, gdzie oczekiwany jest większy, jeśli żadna wartość nie może się zgubić, więc trzeba mniej ręcznych konwersji. |
 | 8.Lim | Prośba o więcej zasobów | Program może powiedzieć, ile czasu obliczeń i pamięci potrzebuje; uruchamiający decyduje, czy się zgodzić, i może wyłączyć limit kroków dla zaufanych programów. |
 | 8.Spec | Naprawa specyfikacji i dokumentacji | Niespójności w dokumentacji i specyfikacji znalezione we wcześniejszych etapach zostają poprawione. |
-| 8.IR2 | OxiIR v2 | Nowa wersja wewnętrznego języka kompilatora (OxiIR), która wie, jak długo żyje każda wartość, gdzie funkcja async się zatrzymuje i jakie fakty kompilator udowodnił. Planowane zaraz po wydaniu async; programy dają te same wyniki. |
+| 8.IR2 | OxiIR v2 | Nowa wersja wewnętrznego języka kompilatora (OxiIR), która wie, jak długo żyje każda wartość, gdzie funkcja async się zatrzymuje i jakie fakty kompilator udowodnił. Gotowe w gałęzi rozwojowej (2026-12-18): siedem etapów i runda ataków; programy dają te same wyniki, interpreter wykonuje kilka z nich szybciej. |
 | 8.Sec | Wzmocnienie bezpieczeństwa | Poprawki słabości znalezionych w przeglądach ataków, na przykład niebezpiecznych znaków w komunikatach o błędach. |
 | 8.Lim2 | Zmierzone limity z ostrzeżeniem | Zmierz program na typowych danych, dostań propozycję limitów i ostrzeżenie, zanim limit go zatrzyma; to host decyduje, jak dostarczyć ostrzeżenie (na przykład e-mailem). |
 | 8.Msg | Komunikaty kompilatora po polsku | Komunikaty błędów kompilatora pokazywane po polsku na polskiej stronie, w placu zabaw i w kursie; narzędzia mówią dalej po angielsku. |
