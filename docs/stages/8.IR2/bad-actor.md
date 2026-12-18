@@ -80,3 +80,5 @@ Fix (in slot assignment, not in `slotcheck`, which was right): every temporary t
 ## Tests
 
 `cargo test -p oxiscript-ir --test ir2_bad_actor`, `cargo test -p oxiscript-lower --test ir2_s4_ownership`, `cargo test -p oxiscript-wasm --test bad_actor_ir2_07` (sweep: `-- --include-ignored` with `OXI_BA07_SEEDS`), `cargo test --release -p oxiscript-native --test bad_actor_ir2_07`, `cargo test -p oxiscript-lower --test ir2_bad_actor_mut` (`OXI_BA_MUT_N`, `OXI_BA_MUT_SEED`), `cargo test -p oxi-bindgen --doc`, and the package suites listed in the round's report.
+
+After the BA-IR2-06 and BA-IR2-07 fixes: the package suites of `oxiscript-ir`, `-lower`, `-wasm`, `-runtime` and `-cli` pass in debug, in release, and in release with `OXI_OWNERSHIP=1 OXI_SLOTCHECK=1` (the combination that exposed both findings); `cargo test --release -p oxiscript-native` with w2c2 required passes; clippy `-D warnings`, `scripts/oxiscript-gate.sh quick` (green) and `node scripts/check-docs.mjs` pass.
