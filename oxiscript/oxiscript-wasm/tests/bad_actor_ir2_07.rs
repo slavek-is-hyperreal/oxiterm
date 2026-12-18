@@ -58,11 +58,14 @@ fn o(opt: u8, pipeline: Pipeline) -> CompileOptions {
 #[test]
 fn seed_2816_passes_slotcheck_at_every_level() {
     slotcheck_on();
-    let m = gen_module(2817, 3);
-    for opt in [0u8, 1] {
-        for meter in [false, true] {
-            compile(&m, &CompileOptions { instrument_fuel: meter, ..o(opt, Pipeline::V2) })
-                .unwrap_or_else(|e| panic!("opt {opt} meter {meter}: {e:?}"));
+    // the module as found (the generator may change; the file does not), and the generator's current output
+    let found = parse_module(include_str!("data/ba_ir2_07_seed2816.oxir")).unwrap();
+    for m in [found, gen_module(2817, 3)] {
+        for opt in [0u8, 1] {
+            for meter in [false, true] {
+                compile(&m, &CompileOptions { instrument_fuel: meter, ..o(opt, Pipeline::V2) })
+                    .unwrap_or_else(|e| panic!("opt {opt} meter {meter}: {e:?}"));
+            }
         }
     }
 }

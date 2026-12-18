@@ -68,14 +68,16 @@ fn ba_ir2_07_aliased_temporary_survives_the_loop_back_edge_on_wasmi_and_native()
         let co = |pipeline| CompileOptions { opt, instrument_fuel: true, pipeline, ..CompileOptions::default() };
         let (w1, w2) = (compile(&m, &co(Pipeline::V1)).unwrap(), compile(&m, &co(Pipeline::V2)).unwrap());
         let (r1, r2) = (run_reference(&w1, &s).unwrap(), run_reference(&w2, &s).unwrap());
-        assert_eq!(results(&r1), results(&r2), "opt {opt}: wasmi results differ between v1 and v2");
-        assert!(r1.iter().any(|l| l.contains("1280")), "opt {opt}: f(5) = 5 * 256 expected in {r1:?}");
+        eprintln!("opt {opt} wasmi v1 {:?}\nopt {opt} wasmi v2 {:?}", results(&r1), results(&r2));
         if let Some(tc) = &tc {
             let b = BuildOptions { fuel: true, ..BuildOptions::default() };
             let (e1, e2) = (build_exe(tc, &w1, &b).unwrap(), build_exe(tc, &w2, &b).unwrap());
             let (n1, n2) = (run_native(&e1.path, &s).unwrap(), run_native(&e2.path, &s).unwrap());
+            eprintln!("opt {opt} native v1 {:?}\nopt {opt} native v2 {:?}", results(&n1.lines), results(&n2.lines));
             assert_eq!(results(&n1.lines), results(&n2.lines), "opt {opt}: native results differ between v1 and v2");
             assert_eq!(results(&n2.lines), results(&r2), "opt {opt}: native and wasmi differ");
         }
+        assert_eq!(results(&r1), results(&r2), "opt {opt}: wasmi results differ between v1 and v2");
+        assert!(r1.iter().any(|l| l.contains("1280")), "opt {opt}: f(5) = 5 * 256 expected in {r1:?}");
     }
 }

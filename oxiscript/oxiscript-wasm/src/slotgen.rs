@@ -223,6 +223,14 @@ fn attempt<'a>(
         }
         v
     };
+    // what makes the hull enough for every other temporary: only a single-write local can be aliased (placement rule
+    // D), so only a single-write temporary can carry a value out of the instruction that writes it
+    for v in 0..nvirt {
+        let r = root(v as u32) as usize;
+        if r != v && r >= own && !tracked[r] && prog.need[r] {
+            return Err(internal(f, format!("%{v} is an alias of the temporary %{r}, which is written more than once")));
+        }
+    }
     let mut hints: Vec<Vec<u32>> = vec![Vec::new(); nvirt];
     for b in &f.blocks {
         for t in b.term.targets() {
