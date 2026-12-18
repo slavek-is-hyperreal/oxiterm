@@ -161,6 +161,8 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.Media | todo | — | 7.6 leftovers |
 | U.Stream | in-progress (part 1 merged: protocol, video file to the browser canvas; cameras, scenes, native and terminal sinks, `host:media@1` open) | 2026-12-13, f406026 | One frame pipe: video, cameras, server-rendered scenes |
 | U.Polyglot | todo | — | OxiUI for every language |
+| U.Table | in-progress | — | Native `<table>` element |
+| U.Chart | todo | — | Native `<chart>` element |
 | U.Mode | todo | — | GUI as the browser default |
 | U.Text | in-progress (sub-cell scroll, mono wrap measure, focus-ring row and styled font files merged; shaper and renderers do not use the styled faces yet) | 2026-12-13, 6bce1f9 | Proportional text follow-ups |
 | U.Scroll | done | 2026-12-01, d82883a | Box scrolling and bottom anchor |
@@ -386,6 +388,20 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 - Scope: today only the whole page scrolls; add the two missing scroll features identically across cell mode, GUI mode, SSH and local mode: (1) keep the view at the bottom when new content arrives, only while the user is already at the bottom (`scroll-anchor: end`-like); (2) scrolling inside a box (`overflow-y: scroll` on a `<box>`, its own scrollbar, wheel/touch over the box scrolls it). Covers hit-testing and wheel/touch routing to the innermost scrollable box, keyboard scrolling of the focused box, scrollbar drawing in cells and GUI, interaction with `position: fixed` and `z-index` (layers already exist in TCSS, `docs/tcss-reference.md` section 5; an input bar such as `position: fixed; bottom: 0; z-index: 3` on top of a scrolled conversation is the reference layout), and accessibility (ARIA tree reflects the visible part).
 - Gate: golden renders in all modes; a trace of a streamed chat staying at the bottom; user scrolled up does not jump; BAD ACTOR (Opus) on scroll offsets (huge, negative, NaN from GUI clients) and render cost.
 - Depends: none. Status: done, merged 2026-12-01 (d82883a).
+
+<a id="s-u-table"></a>
+#### U.Table Native `<table>` element (owner 2026-12-18)
+- Why: dashboards built on OxiUI (first user: an external build-server dashboard; screens: a list of builds, a matrix of CPU targets x operations with PASS/FAIL cells, a benchmark comparison) today fake tables with strings or flex rows, so columns do not line up, cells cannot be styled one by one and a screen reader sees no table.
+- Scope: a `<table>` element with header row and data rows; columns line up across rows (width from content, fixed or a share of the table); per-cell alignment (numbers to the right), per-cell class so an App Server can colour a cell (PASS/FAIL, better/worse); rows fed live from App Server state through `POST /sessions/{id}/patch` without a page reload (the binding format is decided in the stage spec, within the existing patch limits: 100 keys, 64 KiB string, 1000-item list); a long table scrolls inside a box ([U.Scroll](#s-u-scroll)); a row can carry an `event-htmx` action (open the detail of a build). Same result in cell mode, GUI mode, SSH, local mode and archaic levels (plain text columns as the fallback); table semantics in the accessibility tree (ARIA `table`/`row`/`cell`, header cells as column headers).
+- Gate: golden renders in every mode, live-update trace (rows replaced, appended, removed), THTML reference section, a demo page; BAD ACTOR on huge or malformed tables (10^6 cells, wide Unicode, nested tables, a cell class or action injected through patched data) and layout cost.
+- Depends: none. Status: in progress.
+
+<a id="s-u-chart"></a>
+#### U.Chart Native `<chart>` element (owner 2026-12-18)
+- Why: the same dashboards need simple charts drawn by the UI, not hand-made sparkline strings or a page script on `<canvas>`.
+- Scope: `<chart>` with a small fixed set of types: bar (grouped bars, e.g. engine A vs engine B per benchmark, with a reference line such as 1.0), line (a time series, e.g. build times), sparkline (one row of text in cell mode); data and labels fed from App Server state like [U.Table](#s-u-table); axes with labels and a legend; cell mode draws with block or braille characters, GUI mode with display-list paths; a text fallback (the numbers) on archaic levels and in the accessibility tree.
+- Gate: golden renders in every mode, live-update trace, reference section, demo page; BAD ACTOR on NaN/infinite/huge values, 10^5 points, empty series, label injection, render cost.
+- Depends: [U.Table](#s-u-table) (shared data-binding format). Status: todo.
 
 <a id="s-u-apps"></a>
 #### U.Apps App Server and apps
