@@ -383,6 +383,13 @@ fn row_action_templates() {
     assert!(validate_row_action("set:selected={id}").is_ok());
     assert!(validate_row_action("set:{id}").is_err());
     assert!(validate_row_action("a={id};b={id}").is_err());
+    // BA-UT-05: without `{id}` the id lands after the last sub-action's `:`; for a built-in verb that is a state key.
+    for bad in ["inc", "dec", "toggle", "set", "append", "clear", "open", "inc:count", "set:sel", "open_build;toggle", "x,clear", " inc "] {
+        assert!(validate_row_action(bad).is_err(), "{bad:?} lets data choose a key");
+    }
+    for ok in ["open_build", "inc_build", "app:toggle", "toggle:x;open_build", "inc:count={id}"] {
+        assert!(validate_row_action(ok).is_ok(), "{ok:?}");
+    }
     assert_eq!(row_action_for("open_build", "b-12").as_deref(), Some("open_build:b-12"));
     assert_eq!(row_action_for("set:selected={id}", "b-12").as_deref(), Some("set:selected=b-12"));
     for bad in ["", "a;b", "a,b", "a:b", "a=b", "x.thtml", "open:x", "a b", "../x", &"a".repeat(65), "é"] {

@@ -1464,6 +1464,9 @@ impl EventLoop {
         }
         let mut changed = false;
         let mut focus_to = None;
+        // Every id freed by any table in this pass: a later table of the same pass may already have
+        // been given one of them by the arena (BA-UT-02), so "still alive" proves nothing.
+        let mut freed_all: std::collections::HashSet<NodeId> = std::collections::HashSet::new();
         for (tid, key) in tables {
             let items = match self.session.state.read().get(&key) {
                 Some(crate::state::StateValue::List(l)) => l.clone(),
@@ -1487,6 +1490,7 @@ impl EventLoop {
                     if self.active_drag.as_ref().is_some_and(|d| freed.contains(&d.target_node)) {
                         self.active_drag = None;
                     }
+                    freed_all.extend(freed);
                 }
                 Err(e) => tracing::warn!("expand_all_tables: {:?}: {}", tid, e),
             }
@@ -1494,6 +1498,9 @@ impl EventLoop {
         if changed {
             if let Some(f) = focus_to {
                 self.focused_node = Some(f);
+            } else if self.focused_node.is_some_and(|f| freed_all.contains(&f)) {
+                // The focused record is gone: never keep its id, which may already name another row.
+                self.focused_node = None;
             }
             self.rebuild_parent_map();
             self.rebuild_focusable_nodes();

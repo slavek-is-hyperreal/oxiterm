@@ -490,3 +490,29 @@ fn bad_actor_over_budget_list_is_stable_and_the_body_stays_sound() {
     assert_body_sound(&r);
     assert_eq!(r.texts(), vec![vec!["x".to_string(), "y".to_string()]], "no stale notice is left behind");
 }
+
+/// BA-UT-02: two data-bound tables. The focused row of table A goes away in the same patch that
+/// adds a row to table B; the arena hands A's freed ids to B's new row (the free list is LIFO, a
+/// row of the same shape gets the very same ids), and the focus stayed on that id: Enter would
+/// fire table B's action for a record the user never selected.
+#[test]
+fn bad_actor_focus_never_lands_on_another_tables_row_through_a_reused_id() {
+    const TWO: &str = r#"<screen>
+<button event-htmx="noop:x">first</button>
+<table rows="a" row-action="open_a"><tr><th>a</th></tr></table>
+<table rows="b" row-action="delete_b"><tr><th>b</th></tr></table>
+</screen>"#;
+    let mut r = rig(TWO);
+    let t = |r: &Rig| MonoTime::from_duration(Duration::from_millis(r.now));
+    let at = t(&r);
+    r.el.handle_event(InputEvent::PushPatch(AppPatch(serde_json::json!({"a": [{"id": "a1", "cells": ["one"]}], "b": []}))), at);
+    r.tick(30);
+    let a_row = r.el.doc.arena.iter().find(|(_, n)| n.attrs.event_htmx.as_deref() == Some("open_a:a1")).map(|(i, _)| i).unwrap();
+    r.el.focused_node = Some(a_row);
+    let at = t(&r);
+    r.el.handle_event(InputEvent::PushPatch(AppPatch(serde_json::json!({"a": [], "b": [{"id": "b1", "cells": ["two"]}]}))), at);
+    r.tick(30);
+    let f = r.el.focused_node.and_then(|f| r.el.doc.arena.get(f)).and_then(|n| n.attrs.event_htmx.clone());
+    assert_ne!(f.as_deref(), Some("delete_b:b1"), "the focus moved to another table's row through a reused node id");
+    assert_eq!(f.as_deref(), Some("noop:x"), "a removed record gives the focus back to the first focusable node");
+}

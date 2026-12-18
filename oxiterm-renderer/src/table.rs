@@ -141,8 +141,22 @@ pub fn validate_row_action(a: &str) -> Result<(), String> {
     if seen > 1 {
         return Err("row-action: {id} may appear once".into());
     }
+    if seen == 0 {
+        // Without `{id}` the id is appended as `:id` to the last sub-action. For a built-in verb that
+        // part is a state key (`inc` + `:b-1` increments the key `b-1`) or an address (`open:`), so
+        // data would choose it (BA-UT-05). Only an App Server or script verb may take a bare id.
+        let last = a.rsplit([';', ',']).next().unwrap_or("").trim();
+        let verb = last.split(':').next().unwrap_or("").trim();
+        if LOCAL_VERBS.contains(&verb) {
+            return Err(format!("row-action: `{verb}` is a built-in state verb; the row id would become its key. Write `{verb}:key={{id}}` or use an App Server action"));
+        }
+    }
     Ok(())
 }
+
+/// Verbs the core runs itself (`StateManager::apply_action`, `open:`): their argument is a state key
+/// or an address, never something a data row may pick.
+const LOCAL_VERBS: [&str; 7] = ["inc", "dec", "toggle", "set", "append", "clear", "open"];
 
 /// The action of a generated row: the template with `{id}` replaced, or `template:id`.
 /// `None` for an id that is not valid.
