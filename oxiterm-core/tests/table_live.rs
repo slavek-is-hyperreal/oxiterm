@@ -431,3 +431,62 @@ fn live_update_cost_of_a_500_row_build_list() {
     r.patch("builds", items(500, Some(250)));
     eprintln!("U.Table 500 rows, unchanged list: {:?}", t.elapsed());
 }
+
+// ---------------------------------------------------------------------------------------------
+// BAD ACTOR round (docs/stages/U.Table/bad-actor.md)
+// ---------------------------------------------------------------------------------------------
+
+fn set_list_and_expand(r: &mut Rig, key: &str, list: Vec<String>) {
+    r.session.state.write().set(key.into(), oxiterm_core::state::StateValue::List(list));
+    let t = MonoTime::from_duration(Duration::from_millis(r.now));
+    r.el.handle_event(InputEvent::StatePatched, t);
+    r.tick(30);
+}
+
+/// Every child of the body is a live node and appears once.
+fn assert_body_sound(r: &Rig) {
+    let kids = r.el.doc.arena.get(r.body()).unwrap().children.clone();
+    let mut uniq = kids.clone();
+    uniq.sort();
+    uniq.dedup();
+    assert_eq!(uniq.len(), kids.len(), "a node is listed twice in the body");
+    assert!(kids.iter().all(|k| r.el.doc.arena.get(*k).is_some()), "the body lists a freed node");
+}
+
+fn wide_page(cols: usize) -> String {
+    let head: String = (0..cols).map(|i| format!("<th>h{i}</th>")).collect();
+    format!("<screen><table rows=\"builds\" row-action=\"open_build\" max-col=\"4\"><tr>{head}</tr></table></screen>")
+}
+
+/// BA-UT-01: the cell budget of the next expansion counted the rows the previous expansion
+/// generated, so a list of more than about 10,000 cells lost rows on every second patch (the
+/// table flickered between two lengths and rebuilt hundreds of rows each time).
+#[test]
+fn bad_actor_cell_budget_does_not_count_generated_rows() {
+    let mut r = rig(&wide_page(30));
+    let list: Vec<String> = (0..500).map(|i| (0..30).map(|c| format!("{i}.{c}")).collect::<Vec<_>>().join("\t")).collect();
+    for pass in 0..4 {
+        set_list_and_expand(&mut r, "builds", list.clone());
+        assert_eq!(r.rows().len(), 500, "pass {pass}: 15,000 cells fit the 20,000-cell budget");
+        assert_body_sound(&r);
+    }
+}
+
+/// BA-UT-01 (second half): a list over the budget shows the same rows and the same notice on every
+/// pass; the notice never becomes a "static" row, and the body never lists a freed node.
+#[test]
+fn bad_actor_over_budget_list_is_stable_and_the_body_stays_sound() {
+    let mut r = rig(&wide_page(20));
+    let list: Vec<String> = (0..1000).map(|i| (0..20).map(|c| format!("{i}.{c}")).collect::<Vec<_>>().join("\t")).collect();
+    let mut first = None;
+    for pass in 0..5 {
+        set_list_and_expand(&mut r, "builds", list.clone());
+        assert_body_sound(&r);
+        let n = r.rows().len();
+        assert_eq!(*first.get_or_insert(n), n, "pass {pass}: the row count changed for the same list");
+        assert!(r.texts().last().unwrap()[0].contains("rows not shown"));
+    }
+    set_list_and_expand(&mut r, "builds", vec!["x\ty".into()]);
+    assert_body_sound(&r);
+    assert_eq!(r.texts(), vec![vec!["x".to_string(), "y".to_string()]], "no stale notice is left behind");
+}

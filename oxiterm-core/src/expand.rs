@@ -113,6 +113,9 @@ struct GenRow {
 /// What the expansion remembers of one `<table rows="...">` between patches.
 #[derive(Debug, Default)]
 pub struct TableCache {
+    /// The static rows of the body were captured (once, at the first expansion: later the body
+    /// also holds generated rows and the notice, which must never be taken for static rows).
+    initialized: bool,
     /// The static rows of the body (the template), in order.
     static_body: Vec<NodeId>,
     rows: Vec<GenRow>,
@@ -175,17 +178,9 @@ pub fn parse_row_item(item: &str) -> RowSpec {
     RowSpec { cells: item.split('\t').take(table::MAX_COLS).map(|c| CellSpec { text: c.to_string(), ..Default::default() }).collect(), ..Default::default() }
 }
 
-fn count_cells(doc: &THTMLDocument, id: NodeId) -> usize {
-    let Some(n) = doc.arena.get(id) else { return 0 };
-    n.children
-        .iter()
-        .filter_map(|c| doc.arena.get(*c).map(|k| (c, k)))
-        .map(|(c, k)| match k.attrs.table_role {
-            Some(TableRole::Row) => k.children.len(),
-            Some(TableRole::Body) => count_cells(doc, *c),
-            _ => 0,
-        })
-        .sum()
+/// Cells of the rows among `rows` (ids that are not rows count 0).
+fn count_row_cells(doc: &THTMLDocument, rows: &[NodeId]) -> usize {
+    rows.iter().filter_map(|r| doc.arena.get(*r)).filter(|k| k.attrs.table_role == Some(TableRole::Row)).map(|k| k.children.len()).sum()
 }
 
 /// Expands the generated rows of the table `table_id` from `items` (spec section 6): rows whose
@@ -215,12 +210,16 @@ pub fn expand_table_rows(doc: &mut THTMLDocument, table_id: NodeId, items: &[Str
             .find(|r| r.attrs.table_role == Some(TableRole::Row))
             .map(|r| r.children.iter().filter_map(|c| doc.arena.get(*c)).map(|c| c.attrs.align).collect())
             .unwrap_or_default();
-        (t.attrs.row_action.clone(), t.attrs.max_col.unwrap_or(table::DEFAULT_MAX_COL), body, aligns, count_cells(doc, table_id))
+        (t.attrs.row_action.clone(), t.attrs.max_col.unwrap_or(table::DEFAULT_MAX_COL), body, aligns, count_row_cells(doc, &t.children))
     };
     let entry = cache.entry(table_id).or_default();
-    if entry.rows.is_empty() && entry.static_body.is_empty() {
+    if !entry.initialized {
         entry.static_body = doc.arena.get(body_id).map(|b| b.children.clone()).unwrap_or_default();
+        entry.initialized = true;
     }
+    // The budget is the cell cap minus the static cells only (head rows and static body rows): the
+    // rows generated last time are about to be reused or freed, they must not count twice (BA-UT-01).
+    let static_cells = static_cells + count_row_cells(doc, &entry.static_body);
     // Old generated rows by (item, occurrence).
     let mut old: HashMap<(String, u32), GenRow> = entry.rows.drain(..).map(|r| ((r.key.clone(), r.occurrence), r)).collect();
     let old_notice = entry.notice.take();
