@@ -367,3 +367,178 @@ impl Walk<'_> {
         }
     }
 }
+
+/// Where the code of a block sits with respect to wasmi's region charging (stage 8.Perf.2e).
+///
+/// wasmi charges the whole static cost of a region (function body, `loop`, the then-part of an `if`, an `else`) when
+/// the region is entered, executed or not, so code that follows an early exit in the same region is charged
+/// without running ("tail", `docs/stages/8.2b/fuel-calibration.md` 5a). The structure the code generator gives a
+/// function ([`order`]) decides which blocks share a region; inlining a callee into code that is not always reached
+/// once its region is entered makes the program cost more fuel although it executes fewer operators.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FuelPos {
+    /// Not emitted (unreachable).
+    Unreached,
+    /// Nothing before it in its region can leave the region: it runs whenever the region is entered.
+    Head,
+    /// In a loop region, after the loop test and nothing else (it runs on every iteration that passes the test; the
+    /// test that ends the loop pays for it once more per run of the loop).
+    AfterLoopTest,
+    /// After some other conditional construct of its region.
+    Guarded,
+}
+
+/// [`FuelPos`] of every block, replaying the structure of [`order`].
+pub fn fuel_positions(f: &Func, l: &Layout) -> Vec<FuelPos> {
+    let mut w = FuelWalk { f, l, pos: vec![FuelPos::Unreached; f.blocks.len()], reg: Region { guards: 0, is_loop: false, header_test: false }, depth: 0 };
+    w.do_tree(0);
+    w.pos
+}
+
+#[derive(Clone, Copy)]
+struct Region {
+    /// Conditional constructs emitted so far in this region (each makes what follows possibly unreached).
+    guards: u32,
+    is_loop: bool,
+    /// The only guard so far is the terminator of the loop header.
+    header_test: bool,
+}
+
+struct FuelWalk<'a> {
+    f: &'a Func,
+    l: &'a Layout,
+    pos: Vec<FuelPos>,
+    reg: Region,
+    depth: u32,
+}
+
+impl FuelWalk<'_> {
+    fn do_tree(&mut self, x: usize) {
+        self.depth += 1;
+        if self.depth <= MAX_DEPTH {
+            let cfg = &self.l.cfg;
+            let header = cfg.is_header[x];
+            let saved = self.reg;
+            if header {
+                self.reg = Region { guards: 0, is_loop: true, header_test: false };
+            }
+            self.do_tree_inner(x);
+            if header {
+                self.reg = saved;
+                // what follows a nested loop is reached when the loop ends normally; a `ret` inside skips it
+                self.reg.guards += 1;
+            }
+        } else {
+            // too deep: [`order`] refuses such a function; mark the rest guarded
+            self.reg.guards += 1;
+        }
+        self.depth -= 1;
+    }
+
+    fn do_tree_inner(&mut self, mut x: usize) {
+        let cfg = &self.l.cfg;
+        loop {
+            let header = cfg.is_header[x];
+            let mut ys: Vec<usize> = cfg.children[x].iter().copied().filter(|c| cfg.is_merge(*c)).collect();
+            ys.sort_by_key(|y| std::cmp::Reverse(cfg.num[*y]));
+            self.node_body(x, header);
+            let mut next = None;
+            for (k, &y) in ys.iter().enumerate().rev() {
+                if k == 0 && !header {
+                    next = Some(y);
+                } else {
+                    self.do_tree(y);
+                }
+            }
+            match next {
+                Some(y) => x = y,
+                None => return,
+            }
+        }
+    }
+
+    fn node_body(&mut self, x: usize, header: bool) {
+        let mut cur = x;
+        loop {
+            self.pos[cur] = if self.reg.guards == 0 {
+                FuelPos::Head
+            } else if self.reg.is_loop && self.reg.guards == 1 && self.reg.header_test {
+                FuelPos::AfterLoopTest
+            } else {
+                FuelPos::Guarded
+            };
+            let next = self.term(cur, header && cur == x);
+            match next {
+                Some(z) if self.l.cfg.simple(z) => cur = z,
+                Some(z) => return self.do_tree(z),
+                None => return,
+            }
+        }
+    }
+
+    fn branch(&self, from: usize, t: &Target) -> Option<usize> {
+        let tb = t.block.0 as usize;
+        if self.l.cfg.num[tb] <= self.l.cfg.num[from] || self.l.cfg.is_merge(tb) {
+            None
+        } else {
+            Some(tb)
+        }
+    }
+
+    fn arm(&mut self, from: usize, t: &Target) {
+        if let Some(z) = self.branch(from, t) {
+            let saved = self.reg;
+            self.reg = Region { guards: 0, is_loop: false, header_test: false };
+            self.do_tree(z);
+            self.reg = saved;
+        }
+    }
+
+    fn guard(&mut self, header_term: bool) {
+        self.reg.guards += 1;
+        if header_term && self.reg.is_loop && self.reg.guards == 1 {
+            self.reg.header_test = true;
+        }
+    }
+
+    fn term(&mut self, x: usize, header_term: bool) -> Option<usize> {
+        match &self.f.blocks[x].term {
+            Terminator::Br(t) => self.branch(x, t),
+            Terminator::BrIf { then, els, .. } => match brif_shape(&self.l.cfg, x, then, els) {
+                BrIfShape::BrIfThen => {
+                    self.guard(header_term);
+                    self.branch(x, els)
+                }
+                BrIfShape::BrIfElse => {
+                    self.guard(header_term);
+                    self.branch(x, then)
+                }
+                BrIfShape::IfThen => {
+                    self.arm(x, then);
+                    self.guard(header_term);
+                    self.branch(x, els)
+                }
+                BrIfShape::IfElse => {
+                    self.arm(x, els);
+                    self.guard(header_term);
+                    self.branch(x, then)
+                }
+            },
+            Terminator::Switch { cases, default, .. } => {
+                if matches!(self.l.plans[x], Some(SwitchPlan::Table { .. })) {
+                    self.guard(false);
+                    return None;
+                }
+                for (_, t) in cases {
+                    let tb = t.block.0 as usize;
+                    if !(self.l.cfg.is_label(x, tb) && t.args.is_empty()) {
+                        self.arm(x, t);
+                    }
+                }
+                self.guard(false);
+                self.branch(x, default)
+            }
+            _ => None,
+        }
+    }
+}

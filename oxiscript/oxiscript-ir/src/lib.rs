@@ -31,6 +31,7 @@ pub mod bounds;
 pub mod effects;
 pub mod facts;
 pub mod host;
+pub mod inline;
 pub mod layout;
 pub mod liveness;
 pub mod opt;
