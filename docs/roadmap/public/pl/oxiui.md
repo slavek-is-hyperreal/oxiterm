@@ -109,7 +109,7 @@ Stages: U.CI, U.Sites, U.Blog, U.Host, U.Bench, U.Ver, U.Docs, U.Hygiene
 | U.Rive | Prawdziwe animacje Rive | Odtwarzanie prawdziwych plików animacji Rive w przeglądarce i trybie lokalnym za pomocą oficjalnego odtwarzacza. |
 | U.Mix | Strony mieszane: serwer i przeglądarka | Każda strona może być rysowana przez serwer lub w przeglądarce, a nawigacja płynnie przełącza się między nimi. |
 | U.Scroll | Przewijane pola | Pole może przewijać się samo, a widok jak czat może zostać na dole, gdy napływa nowy tekst, chyba że czytelnik przewinął w górę. |
-| U.Table | Tabele | W toku: prawdziwy element tabeli, w którym kolumny się wyrównują, komórki można kolorować pojedynczo (np. zaliczone/niezaliczone), a aplikacja aktualizuje wiersze na żywo; czytnik ekranu widzi tabelę. |
+| U.Table | Tabele | Gotowe (gałąź rozwojowa): prawdziwy element tabeli, w którym kolumny się wyrównują, komórki można kolorować pojedynczo (np. zaliczone/niezaliczone), a aplikacja aktualizuje wiersze na żywo; czytnik ekranu widzi tabelę. |
 | U.Chart | Wykresy | Planowane: proste wykresy słupkowe, liniowe i sparkline rysowane przez samo OxiUI z danych aplikacji, w terminalu znakami, w GUI kształtami, z liczbami jako tekstem zastępczym. |
 | U.ChatDemo | Demo czatu z AI | Czat z Gemini z użyciem własnego klucza API: klucz zostaje w Twojej przeglądarce, a przeglądarka łączy się bezpośrednio z Google. |
 | U.Quirks | Rozstrzygnięcie dziwnych zachowań | Po kolei podjąć decyzje o drobnych zachowaniach, które testy obecnie utrwalają, zamiast zmieniać je po cichu. |
