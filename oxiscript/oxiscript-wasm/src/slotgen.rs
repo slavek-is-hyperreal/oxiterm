@@ -50,9 +50,11 @@ fn comparable(e: E) -> bool {
 }
 
 /// Build the liveness program and the slotcheck program from a stream of events. `fixed`: values whose storage is
-/// fixed (the function parameters).
-fn build(f: &Func, stream: &[E], fixed: &[bool], nvirt: usize) -> Prog {
+/// fixed (the function parameters). `tracked`: the virtual locals the liveness program lists (every IR value, and the
+/// code generator's temporaries with a single write, see [`single_write_temps`]).
+fn build(f: &Func, stream: &[E], fixed: &[bool], nvirt: usize, tracked: &[bool]) -> Prog {
     let own = f.values.len() as u32;
+    let tr = |x: u32| x < own || tracked.get(x as usize).copied().unwrap_or(false);
     let mut need = vec![false; nvirt];
     for e in stream {
         if let E::Get(x) | E::Set(x, _) | E::Tee(x, _) = e {
@@ -79,7 +81,7 @@ fn build(f: &Func, stream: &[E], fixed: &[bool], nvirt: usize) -> Prog {
                 let b = b as usize;
                 blocks[b].start = pos;
                 for p in &f.blocks[b].params {
-                    if need[p.0 as usize] && p.0 < own {
+                    if need[p.0 as usize] && tr(p.0) {
                         blocks[b].events.push((pos, Ev::Def(p.0)));
                     }
                 }
@@ -93,7 +95,7 @@ fn build(f: &Func, stream: &[E], fixed: &[bool], nvirt: usize) -> Prog {
             E::Get(x) => {
                 if let Some(b) = top {
                     if need[x as usize] {
-                        if x < own {
+                        if tr(x) {
                             blocks[b].events.push((pos, Ev::Use(x)));
                         }
                         check[b].push(SEv::Use(x));
@@ -106,7 +108,7 @@ fn build(f: &Func, stream: &[E], fixed: &[bool], nvirt: usize) -> Prog {
                         if edge {
                             pending.push(x);
                         } else {
-                            if x < own {
+                            if tr(x) {
                                 blocks[b].events.push((pos, Ev::Def(x)));
                             }
                             check[b].push(SEv::Def(x));
@@ -136,6 +138,36 @@ fn build(f: &Func, stream: &[E], fixed: &[bool], nvirt: usize) -> Prog {
     Prog { live: LiveProg { blocks, nvals: nvirt }, check, need }
 }
 
+/// The code generator's temporaries (virtual locals `own..nvirt`) that the stream writes exactly once: they are
+/// single-definition values, so the (SSA) liveness analysis is exact for them.
+fn single_write_temps(stream: &[E], own: usize, nvirt: usize) -> Vec<bool> {
+    let mut writes = vec![0u32; nvirt];
+    for e in stream {
+        if let E::Set(x, _) | E::Tee(x, _) = e {
+            let x = *x as usize;
+            if x >= own && x < nvirt {
+                writes[x] = writes[x].saturating_add(1);
+            }
+        }
+    }
+    writes.iter().map(|w| *w == 1).collect()
+}
+
+/// `ranges` (sorted, disjoint, half-open) united with the interval `iv`.
+fn union_with(ranges: &[(u32, u32)], iv: (u32, u32)) -> Vec<(u32, u32)> {
+    let mut all: Vec<(u32, u32)> = ranges.to_vec();
+    all.push(iv);
+    all.sort_unstable();
+    let mut out: Vec<(u32, u32)> = Vec::with_capacity(all.len());
+    for (a, b) in all {
+        match out.last_mut() {
+            Some(last) if a <= last.1 => last.1 = last.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
+}
+
 fn internal(f: &Func, msg: String) -> Diagnostic {
     Diagnostic::new(E_UNSUPPORTED, format!("internal error in slot assignment: {msg}"), Some(f.name.clone()))
 }
@@ -159,18 +191,25 @@ fn attempt<'a>(
     plan: &crate::place::Plan,
 ) -> R<Option<(Function, usize)>> {
     let nvirt = vtypes.len();
-    let prog = build(f, &plan.stream, fixed, nvirt);
+    let own = f.values.len();
+    let tracked = single_write_temps(&plan.stream, own, nvirt);
+    let prog = build(f, &plan.stream, fixed, nvirt, &tracked);
     let l = liveness(&prog.live);
     let mut lr = live_ranges(&prog.live, &l);
-    // the code generator's temporaries are not in the liveness program (one function-wide local each, written and read
-    // inside single instructions, many times over): each gets the hull of its references as one interval, which is what
-    // v1's `localalloc` gave it and keeps the analysis linear
-    let own = f.values.len();
+    // the code generator's temporaries (one function-wide local each, written and read inside single instructions,
+    // usually many times over) get the hull of their references as one interval, which is what v1's `localalloc` gave
+    // them and keeps the analysis linear. A temporary with a single write is also in the liveness program and gets the
+    // union of the hull and its live range: an IR value can be an `Alias` of such a temporary (rule D: the `conv` of a
+    // constant writes a temporary that the result then aliases), and its reads then carry the temporary across blocks
+    // and around loop back edges, where the hull alone ends too early (BA-IR2-07: a value defined after the last read
+    // in a loop body took the slot, and the next iteration read that value). A temporary whose reads all follow its
+    // write inside one instruction has a live range inside its hull, so the union is the hull and nothing changes.
     for v in own..nvirt {
         let mut refs = plan.stream.iter().enumerate().filter(|(_, e)| matches!(e, E::Get(x) | E::Set(x, _) | E::Tee(x, _) if *x as usize == v)).map(|(i, _)| i as u32);
         if let Some(first) = refs.next() {
             let last = refs.next_back().unwrap_or(first);
-            lr.ranges[v] = vec![(first, last + 2)];
+            let hull = (first, last + 2);
+            lr.ranges[v] = if tracked[v] { union_with(&lr.ranges[v], hull) } else { vec![hull] };
         }
     }
     let classes: Vec<u8> = vtypes.iter().map(|t| class(*t)).collect();
@@ -237,7 +276,7 @@ fn attempt<'a>(
         return Ok(None);
     }
     if check_slots() {
-        let actual = build(f, body.events(), fixed, nvirt);
+        let actual = build(f, body.events(), fixed, nvirt, &tracked);
         let r = slotcheck(&SlotCheckInput { blocks: &actual.check, slot: &map.slot, class: &classes, counts: map.counts });
         if let Err(e) = r {
             return Err(internal(f, format!("slotcheck: {e}")));
