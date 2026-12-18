@@ -541,3 +541,75 @@ td { transition: width 300ms; }
     let animated: Vec<_> = r.el.doc.arena.iter().filter(|(_, n)| n.style.width.is_some()).map(|(i, n)| (i, n.attrs.class.clone(), n.style.width)).collect();
     assert!(animated.is_empty(), "no node has the `dim` class any more, yet some carry its width: {animated:?}");
 }
+
+/// A `<table rows>` anywhere inside a `<for>` template is refused when the template is expanded
+/// (the original test never gave the `<for>` a list, so it never expanded).
+#[test]
+fn bad_actor_a_table_nested_in_a_for_template_is_refused_when_it_expands() {
+    let page = r#"<screen><for each="k"><box><table rows="builds"><tr><td>a</td></tr></table></box></for></screen>"#;
+    let mut r = rig(page);
+    r.patch("k", vec![serde_json::json!("1"), serde_json::json!("2"), serde_json::json!("3")]);
+    r.patch("builds", vec![serde_json::json!("x")]);
+    let tables = r.el.doc.arena.iter().filter(|(_, n)| n.attrs.table_role == Some(TableRole::Table)).count();
+    assert_eq!(tables, 1, "the template was not cloned per item");
+}
+
+/// Random patch sequences, several per frame (so freed ids are reused before the next layout, while
+/// the Taffy tree still maps them to the old nodes), on two tables with hover styles. Debug builds
+/// cross-check every incremental layout against a rebuild; the body must stay sound and no live
+/// node may be lost or leaked.
+#[test]
+fn bad_actor_random_patches_between_frames_keep_layout_and_arena_sound() {
+    const TWO: &str = r#"<screen><style>
+tr:hover { background: #333333; }
+.a { color: #ff0000; }
+.w { width: 6; }
+</style>
+<table rows="a" row-action="open_a" max-col="8"><tr><th>x</th><th align="right">y</th></tr><tr><td>static</td><td>row</td></tr></table>
+<table rows="b" row-action="set:pick={id}"><tr><th class="w">p</th></tr></table>
+</screen>"#;
+    let mut r = rig(TWO);
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    let item = |next: &mut dyn FnMut(u64) -> u64| -> serde_json::Value {
+        match next(5) {
+            0 => serde_json::json!(format!("t{}\t{}", next(6), "日本".repeat(next(4) as usize))),
+            1 => serde_json::json!(["c", {"t": "z".repeat(next(30) as usize), "c": if next(2) == 0 { "a" } else { "w" }}, next(100)]),
+            2 => serde_json::json!({"id": format!("r{}", next(8)), "class": "a", "cells": (0..next(5)).map(|i| i.to_string()).collect::<Vec<_>>()}),
+            3 => serde_json::json!("{broken"),
+            _ => serde_json::json!({"id": format!("r{}", next(8)), "cells": ["\u{200d}\u{301}x", "e\u{301}"]}),
+        }
+    };
+    let base = r.live_nodes();
+    for round in 0..60 {
+        for _ in 0..=next(3) {
+            let a: Vec<_> = (0..next(12)).map(|_| item(&mut next)).collect();
+            let b: Vec<_> = (0..next(6)).map(|_| item(&mut next)).collect();
+            let t = MonoTime::from_duration(Duration::from_millis(r.now));
+            r.el.handle_event(InputEvent::PushPatch(AppPatch(serde_json::json!({"a": a, "b": b}))), t);
+        }
+        // Move the pointer over some row now and then: hover swaps must survive freed ids.
+        if round % 3 == 0 {
+            let t = MonoTime::from_duration(Duration::from_millis(r.now));
+            r.el.handle_event(InputEvent::MouseEvent(MouseInput { col: 3, row: 3 + (round % 7) as u16, button: MouseButton::None, action: MouseAction::Move, modifiers: Default::default() }), t);
+        }
+        r.tick(30);
+        let bodies: Vec<NodeId> = r.el.doc.arena.iter().filter(|(_, n)| n.attrs.table_role == Some(TableRole::Body)).map(|(i, _)| i).collect();
+        for b in bodies {
+            let kids = r.el.doc.arena.get(b).unwrap().children.clone();
+            assert!(kids.iter().all(|k| r.el.doc.arena.get(*k).is_some()), "round {round}: a body lists a freed node");
+        }
+        if let Some(f) = r.el.focused_node {
+            assert!(r.el.doc.arena.get(f).is_some_and(|n| n.attrs.event_htmx.is_some()), "round {round}: focus on a dead or inert node");
+        }
+    }
+    let t = MonoTime::from_duration(Duration::from_millis(r.now));
+    r.el.handle_event(InputEvent::PushPatch(AppPatch(serde_json::json!({"a": [], "b": []}))), t);
+    r.tick(30);
+    assert_eq!(r.live_nodes(), base, "every generated node was freed");
+}
