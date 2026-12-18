@@ -516,3 +516,28 @@ fn bad_actor_focus_never_lands_on_another_tables_row_through_a_reused_id() {
     assert_ne!(f.as_deref(), Some("delete_b:b1"), "the focus moved to another table's row through a reused node id");
     assert_eq!(f.as_deref(), Some("noop:x"), "a removed record gives the focus back to the first focusable node");
 }
+
+/// BA-UT-03: `restore_baselines` of the animation controller writes the stored transition targets
+/// of a freed node into whatever node later takes its id: a new cell inherited the width of the
+/// row it replaced.
+#[test]
+fn bad_actor_a_reused_id_does_not_inherit_an_animated_style() {
+    const PAGE_T: &str = r#"<screen><style>
+td { transition: width 300ms; }
+.dim { width: 3; }
+</style>
+<table rows="builds" row-action="open_build"><tr><th>a</th><th>b</th></tr></table>
+</screen>"#;
+    let mut r = rig(PAGE_T);
+    let item = |id: &str, class: &str| serde_json::json!({"id": id, "cells": [{"t": id, "c": class}, "y"]});
+    r.patch("builds", vec![item("a", "dim")]);
+    r.tick(1000);
+    r.patch("builds", vec![item("b", "")]);
+    r.tick(1000);
+    r.patch("builds", vec![item("b", ""), item("c", "")]);
+    r.tick(1000);
+    r.patch("builds", vec![item("b", ""), item("c", "")]);
+    r.tick(1000);
+    let animated: Vec<_> = r.el.doc.arena.iter().filter(|(_, n)| n.style.width.is_some()).map(|(i, n)| (i, n.attrs.class.clone(), n.style.width)).collect();
+    assert!(animated.is_empty(), "no node has the `dim` class any more, yet some carry its width: {animated:?}");
+}

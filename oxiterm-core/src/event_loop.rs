@@ -1502,6 +1502,11 @@ impl EventLoop {
                 // The focused record is gone: never keep its id, which may already name another row.
                 self.focused_node = None;
             }
+            // Transition baselines and in-flight transitions of a freed node would be written into the
+            // node that takes its id next (BA-UT-03).
+            for id in &freed_all {
+                self.animation_controller.forget_node(*id);
+            }
             self.rebuild_parent_map();
             self.rebuild_focusable_nodes();
         }
