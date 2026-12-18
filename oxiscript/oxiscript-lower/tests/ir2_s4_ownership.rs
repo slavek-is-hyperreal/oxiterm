@@ -38,6 +38,31 @@ const SHAPES: &[(&str, &str)] = &[
         "class_chain",
         "class A { n: string; constructor(n: string) { this.n = n; } }\nclass B { a: A; constructor(a: A) { this.a = a; } }\nexport function g(): i32 { const b = new B(new A(\"x\")); return b.a.n.byteLength; }\nexport function main(): void { const r = g(); }\n",
     ),
+    (
+        // BA-IR2-06: at opt 0 the index lowering retains the base around the index computation, and the release (the
+        // function holds three counts then) used to end the protection of the borrowed array under O-2
+        "ba_ir2_06_index_with_a_retained_base",
+        "class L { v: i32; constructor(v: i32) { this.v = v; } }
+class W { l: L; ls: L[]; constructor(l: L) { this.l = l; this.ls = []; } }
+class P { w: W | null; ws: W[]; constructor() { this.w = null; this.ws = []; } }
+class C {
+  v: i32; c: C | null; cs: C[]; w: W | null; f: (() => i32) | null; u: U | null;
+  constructor(v: i32) { this.v = v; this.c = null; this.cs = []; this.w = null; this.f = null; this.u = null; }
+}
+type U = { kind: \"c\"; c: C } | { kind: \"l\"; l: L; us: U[] };
+function popWs(p: P): i32 { const x = p.ws.pop(); if (x !== null) { return x.l.v; } return 0; }
+@host export function f(n: i32): i32 {
+  let s = 0;
+  let l0 = new L(1); let l1 = new L(2); let w0 = new W(l0); let w1 = new W(l1); let p0 = new P();
+  for (let it = 0; it < n; it++) {
+    if (p0.ws.length > 0) { const t217 = p0.ws[p0.ws.length - 1].l; s = s + popWs(p0) + t217.v; }
+    if (p0.ws.length > 0) { const t520 = p0.ws[0]; p0.ws = []; s = s + t520.l.v; }
+    p0 = new P();
+  }
+  return s;
+}
+",
+    ),
 ];
 
 #[test]

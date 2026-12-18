@@ -414,3 +414,120 @@ fn ba_ir2_04_loop_forest_matches_natural_loops() {
     }
     assert!(checked > 500, "{checked}");
 }
+
+// BA-IR2-06: the O-2 amendment. A `release` of a root this function holds at least two counts of (before the release)
+// frees nothing, so it does not end the protection of a borrowed load; any other release that can reach the loaded
+// type still does. `Box.c` is not `#final` (`@set` writes it), so O-4b does not cover the loads.
+
+fn o2(func: &str) -> Vec<String> {
+    let src = format!(
+        "{HDR}
+type Cell = struct {{ v: i32, name: str }}
+type Box = struct {{ c: ref Cell }}
+
+export func @set(%b: ref Box, %c: own ref Cell) -> void {{
+entry:
+  setfield Box.c %b, %c
+  ret
+}}
+
+{func}
+"
+    );
+    let m = parse_module(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    assert!(verify(&m).is_empty(), "the Core level accepts every variant: {src}");
+    verify_with(&m, VerifyOptions { level: VerifyLevel::OwnershipStrict, ..VerifyOptions::default() })
+        .iter()
+        .map(|e| format!("{}|{}", e.rule, e.msg))
+        .collect()
+}
+
+#[test]
+fn ba_ir2_06_release_of_a_root_held_twice_keeps_the_borrow_protected() {
+    // count 2 at the release: accepted
+    let e = o2("export func @f(%b: own ref Box) -> i32 {
+entry:
+  retain %b
+  %c: ref Cell = getfield Box.c %b
+  release %b
+  %v: i32 = getfield Cell.v %c
+  release %b
+  ret %v
+}");
+    assert!(e.is_empty(), "{e:#?}");
+    // through an `opt` alias of the root (O-6: it shares the root's count): accepted
+    let e = o2("export func @f(%b: own ref Box) -> i32 {
+entry:
+  retain %b
+  %c: ref Cell = getfield Box.c %b
+  %o: ref Box? = opt %b
+  release %o
+  %v: i32 = getfield Cell.v %c
+  release %b
+  ret %v
+}");
+    assert!(e.is_empty(), "{e:#?}");
+}
+
+#[test]
+fn ba_ir2_06_the_amended_o2_still_rejects_the_unsound_shapes() {
+    let o2_err = |e: &[String]| e.iter().any(|x| x.starts_with("O-2|"));
+    // count 1 at the release, then a use of the load
+    let e = o2("export func @f(%b: own ref Box) -> i32 {
+entry:
+  %c: ref Cell = getfield Box.c %b
+  release %b
+  %v: i32 = getfield Cell.v %c
+  ret %v
+}");
+    assert!(o2_err(&e), "{e:#?}");
+    // released twice: the second release (count 1) ends the protection
+    let e = o2("export func @f(%b: own ref Box) -> i32 {
+entry:
+  retain %b
+  %c: ref Cell = getfield Box.c %b
+  release %b
+  release %b
+  %v: i32 = getfield Cell.v %c
+  ret %v
+}");
+    assert!(o2_err(&e), "{e:#?}");
+    // an `opt` alias released at count 1
+    let e = o2("export func @f(%b: own ref Box) -> i32 {
+entry:
+  %c: ref Cell = getfield Box.c %b
+  %o: ref Box? = opt %b
+  release %o
+  %v: i32 = getfield Cell.v %c
+  ret %v
+}");
+    assert!(o2_err(&e), "{e:#?}");
+    // another root (possibly the same object) released at count 1, while the load's own root is held twice: the rule
+    // reads the count of the released root, never of any other
+    let e = o2("export func @f(%b: own ref Box, %b2: own ref Box) -> i32 {
+entry:
+  retain %b
+  %c: ref Cell = getfield Box.c %b
+  release %b2
+  %v: i32 = getfield Cell.v %c
+  release %b
+  release %b
+  ret %v
+}");
+    assert!(o2_err(&e), "{e:#?}");
+    // the same object reached through a second load that is retained separately (its own root, count 1)
+    let e = o2("export func @f(%h: ref Box, %b: own ref Box) -> i32 {
+entry:
+  %c: ref Cell = getfield Box.c %b
+  %c2: ref Cell = getfield Box.c %b
+  retain %c2
+  %w: ref Cell = getfield Box.c %h
+  retain %w
+  release %w
+  %v: i32 = getfield Cell.v %c
+  release %c2
+  release %b
+  ret %v
+}");
+    assert!(o2_err(&e), "{e:#?}");
+}

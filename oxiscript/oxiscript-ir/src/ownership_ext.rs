@@ -315,12 +315,19 @@ impl Ext<'_, '_> {
         // protection ends at an operation that can free the type or writes the source (O-2)
         if !prot.is_empty() {
             let tg = self.tg();
+            // O-2 amendment (BA-IR2-06): a `release` of a root this function holds at least two counts of, before the
+            // release, frees nothing (the object keeps a count; see the spec, 8.4 O-2). `st` is still the state before
+            // this instruction. Cursors (O-3), O-4 and the optimiser's predicates are not affected.
+            let frees_nothing = match &inst.op {
+                Op::Release { val } => model.tracked(*val).is_some_and(|r| st.get(&r).copied().unwrap_or(0) >= 2),
+                _ => false,
+            };
             prot.retain(|&r, src| {
                 if matches!(src, Src::Cursor) {
                     // cursors are the v1 rule O-3 (invalidates_borrow)
                     return !info.invalidates_borrow(tg, f.ty(ValueId(r)));
                 }
-                if info.frees_ty(tg, f.ty(ValueId(r))) {
+                if !frees_nothing && info.frees_ty(tg, f.ty(ValueId(r))) {
                     return false;
                 }
                 match (&inst.op, &*src) {

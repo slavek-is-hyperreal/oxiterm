@@ -9,7 +9,7 @@
 #![allow(clippy::pedantic)]
 mod common;
 
-use common::gen::gen_module;
+use common::gen::{edge_consts, gen_module, sig_of, Rng};
 use common::*;
 use oxiscript_ir::parse_module;
 use oxiscript_runtime::Value;
@@ -86,4 +86,81 @@ fn an_aliased_temporary_keeps_its_slot_around_the_loop_back_edge() {
             assert_eq!(b, format!("{:?}", [Value::I64(256 * i64::from(n))]), "opt {opt} f({n})");
         }
     }
+}
+
+fn to_value(c: &oxiscript_ir::Const, t: &oxiscript_ir::Ty) -> Value {
+    use oxiscript_ir::{Const, Ty};
+    match c {
+        Const::Bool(b) => Value::I32(i32::from(*b)),
+        Const::F32(b) => Value::F32(f32::from_bits(*b)),
+        Const::F64(b) => Value::F64(f64::from_bits(*b)),
+        Const::Int(v) => {
+            if matches!(t, Ty::I64 | Ty::U64) {
+                Value::I64(*v as i64)
+            } else {
+                Value::I32(*v as i64 as i32)
+            }
+        }
+    }
+}
+
+fn run(h: &oxiscript_runtime::Host, wasm: &[u8], name: &str, args: &[Value]) -> String {
+    let mut rt = instantiate(h, wasm);
+    match rt.call_export(name, args) {
+        Ok(x) => format!("{x:?}"),
+        Err(oxiscript_runtime::Error::Trap(t)) => format!("trap {:?}", t.guest_kind),
+        Err(e) => format!("{e:?}"),
+    }
+}
+
+/// The sibling sweep (not part of the suites; `OXI_BA07_SEEDS=from..to`): every generated module at opt 0 and 1
+/// through the v2 pipeline with `slotcheck` on, and v1 against v2 on wasmi with two edge-value calls per function.
+/// Prints every failing seed and fails at the end.
+#[test]
+#[ignore = "sweep: OXI_BA07_SEEDS=from..to"]
+fn sweep_generated_modules_with_slotcheck_and_the_v1_v2_differential() {
+    slotcheck_on();
+    let spec = std::env::var("OXI_BA07_SEEDS").unwrap_or_else(|_| "0..1000".into());
+    let (a, b) = spec.split_once("..").expect("from..to");
+    let (from, to): (u64, u64) = (a.parse().unwrap(), b.parse().unwrap());
+    let h = oxiscript_runtime::Host::with_options(
+        oxiscript_runtime::Limits { fuel_per_call: 2_000_000, ..oxiscript_runtime::Limits::default() },
+        test_host_options(),
+    );
+    let (mut bad, mut calls) = (Vec::new(), 0usize);
+    for seed in from..to {
+        let m = gen_module(seed + 1, 3);
+        for opt in [0u8, 1] {
+            let v2 = match compile(&m, &o(opt, Pipeline::V2)) {
+                Ok(w) => w,
+                Err(e) => {
+                    eprintln!("SWEEP-FAIL seed {seed} opt {opt}: compile: {e:?}");
+                    bad.push(seed);
+                    continue;
+                }
+            };
+            let v1 = compile(&m, &o(opt, Pipeline::V1)).unwrap();
+            let mut rng = Rng(seed * 7919 + 13 + u64::from(opt));
+            for f in &m.funcs {
+                let (ps, _) = sig_of(&m, &f.name);
+                for _ in 0..2 {
+                    let args: Vec<Value> = ps
+                        .iter()
+                        .map(|p| {
+                            let cs = edge_consts(p);
+                            to_value(&cs[rng.below(cs.len())], p)
+                        })
+                        .collect();
+                    let (x, y) = (run(&h, &v1, &f.name, &args), run(&h, &v2, &f.name, &args));
+                    calls += 1;
+                    if x != y {
+                        eprintln!("SWEEP-FAIL seed {seed} opt {opt} {} {args:?}: v1 {x} v2 {y}", f.name);
+                        bad.push(seed);
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("SWEEP seeds {from}..{to}: {calls} calls, {} failures", bad.len());
+    assert!(bad.is_empty(), "failing seeds: {bad:?}");
 }
