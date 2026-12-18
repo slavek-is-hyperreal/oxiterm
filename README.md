@@ -101,6 +101,13 @@ scripts/oxiscript-gate.sh merge    # + CI-equivalent unified run, release fuzzin
 
 CI runs the whole workspace on every push; the long OxiScript fuzz campaigns run nightly. Dependencies must have permissive licences (MIT, Apache-2.0, BSD, Zlib, ISC; no GPL/AGPL/LGPL).
 
+## Related projects
+
+| Direction | What |
+|---|---|
+| OxiScript → [KOVAL](https://github.com/slavek-is-hyperreal/KOVAL) | KOVAL, a hardware-aware build server, is planned to build OxiScript programs through a build plugin (`oxi build --json`): [plugin design](https://github.com/slavek-is-hyperreal/KOVAL/blob/dev/docs/plugins.md#planned-oxiscript-plugin-agreed-with-the-oxiscript-project-2026-12-17). OxiScript also reads KOVAL's hardware profile format ([D-53](docs/roadmap/oxiscript.md#d-53)). |
+| KOVAL → OxiUI | KOVAL's main panel is an OxiUI application (an App Server, [guide](docs/app-server-guide.md)); its screens (build list with a live log, CPU target matrix, benchmark comparison) are the test cases of [U.Table](docs/roadmap/oxiui.md#s-u-table) and [U.Chart](docs/roadmap/oxiui.md#s-u-chart). |
+
 ## License
 
 Dual-licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this project by you, as defined in the Apache-2.0 license, shall be dual-licensed as above, without any additional terms or conditions.
