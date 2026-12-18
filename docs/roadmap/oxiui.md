@@ -161,7 +161,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.Media | todo | — | 7.6 leftovers |
 | U.Stream | in-progress (part 1 merged: protocol, video file to the browser canvas; cameras, scenes, native and terminal sinks, `host:media@1` open) | 2026-12-13, f406026 | One frame pipe: video, cameras, server-rendered scenes |
 | U.Polyglot | todo | — | OxiUI for every language |
-| U.Table | in-progress | — | Native `<table>` element |
+| U.Table | in review | — | Native `<table>` element ([spec](../stages/U.Table/spec.md)) |
 | U.Chart | todo | — | Native `<chart>` element |
 | U.Mode | todo | — | GUI as the browser default |
 | U.Text | in-progress (sub-cell scroll, mono wrap measure, focus-ring row and styled font files merged; shaper and renderers do not use the styled faces yet) | 2026-12-13, 6bce1f9 | Proportional text follow-ups |
@@ -394,7 +394,7 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 - Why: dashboards built on OxiUI (first user: an external build-server dashboard; screens: a list of builds, a matrix of CPU targets x operations with PASS/FAIL cells, a benchmark comparison) today fake tables with strings or flex rows, so columns do not line up, cells cannot be styled one by one and a screen reader sees no table.
 - Scope: a `<table>` element with header row and data rows; columns line up across rows (width from content, fixed or a share of the table); per-cell alignment (numbers to the right), per-cell class so an App Server can colour a cell (PASS/FAIL, better/worse); rows fed live from App Server state through `POST /sessions/{id}/patch` without a page reload (the binding format is decided in the stage spec, within the existing patch limits: 100 keys, 64 KiB string, 1000-item list); a long table scrolls inside a box ([U.Scroll](#s-u-scroll)); a row can carry an `event-htmx` action (open the detail of a build). Same result in cell mode, GUI mode, SSH, local mode and archaic levels (plain text columns as the fallback); table semantics in the accessibility tree (ARIA `table`/`row`/`cell`, header cells as column headers).
 - Gate: golden renders in every mode, live-update trace (rows replaced, appended, removed), THTML reference section, a demo page; BAD ACTOR on huge or malformed tables (10^6 cells, wide Unicode, nested tables, a cell class or action injected through patched data) and layout cost.
-- Depends: none. Status: in progress.
+- Depends: none. Status: in review (branch `uitable`, [spec and decisions](../stages/U.Table/spec.md)): table markup lowered to boxes and text (no wire change), column-width plan in the layout engine, data-bound rows from a `List` state key, sticky head, `table`/`row`/`columnheader`/`cell` roles; goldens, live-update and BAD ACTOR style tests, demo `examples/demos/table.thtml`. Open for the lead: rebuild the committed browser local-mode bundle (it embeds the parser).
 
 <a id="s-u-chart"></a>
 #### U.Chart Native `<chart>` element (owner 2026-12-18)

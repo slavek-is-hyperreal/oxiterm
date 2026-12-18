@@ -1053,7 +1053,18 @@ pub fn apply_styles(doc: &mut crate::document::THTMLDocument, stylesheet: &Style
 /// Like [`apply_styles`], but only applies rules that are unconditional or whose
 /// `@media (render: ...)` condition equals `mode`.
 pub fn apply_styles_for_mode(doc: &mut crate::document::THTMLDocument, stylesheet: &StyleSheet, mode: RenderMode) {
-    let active: Vec<&(Selector, Vec<Declaration>)> = stylesheet
+    let active = active_rules(stylesheet, mode);
+    for (_id, node) in doc.arena.iter_mut() {
+        let (style, hover) = resolve_node_style(node, &active);
+        node.style = style;
+        node.hover_style = hover;
+    }
+    crate::table::finish_table_styles(doc);
+}
+
+/// The rules of `stylesheet` that apply in `mode`: unconditional ones and `@media (render: mode)`.
+pub fn active_rules(stylesheet: &StyleSheet, mode: RenderMode) -> Vec<&(Selector, Vec<Declaration>)> {
+    stylesheet
         .rules
         .iter()
         .enumerate()
@@ -1062,9 +1073,16 @@ pub fn apply_styles_for_mode(doc: &mut crate::document::THTMLDocument, styleshee
             Some(m) => m == mode,
         })
         .map(|(_, r)| r)
-        .collect();
-    for (_id, node) in doc.arena.iter_mut() {
-        let tag_name = match node.tag {
+        .collect()
+}
+
+/// The cascade result of one node: its style and its `:hover` copy. `active` holds the rules that
+/// apply in the render mode (see [`apply_styles_for_mode`]).
+pub(crate) fn resolve_node_style(node: &oxiterm_proto::dom::Node, active: &[&(Selector, Vec<Declaration>)]) -> (oxiterm_proto::style::ComputedStyle, Option<Box<oxiterm_proto::style::ComputedStyle>>) {
+    {
+        let tag_name = match node.attrs.table_role {
+            Some(role) => role.tag_name(),
+            None => match node.tag {
             oxiterm_proto::dom::NodeTag::Screen => "screen",
             oxiterm_proto::dom::NodeTag::Box => "box",
             oxiterm_proto::dom::NodeTag::Text => "text",
@@ -1074,9 +1092,10 @@ pub fn apply_styles_for_mode(doc: &mut crate::document::THTMLDocument, styleshee
             oxiterm_proto::dom::NodeTag::Video => "video",
             oxiterm_proto::dom::NodeTag::For => "for",
             oxiterm_proto::dom::NodeTag::Diagram => "diagram",
+            },
         };
 
-        let mut new_style = oxiterm_proto::style::ComputedStyle::default();
+        let mut new_style = crate::table::default_style(node.attrs.table_role);
 
         let matches_tag = |sel: &Selector| matches!(sel, Selector::Tag(t) if t.eq_ignore_ascii_case(tag_name));
         let matches_class = |sel: &Selector| matches!(sel, Selector::Class(c) if node.attrs.class.contains(c));
@@ -1133,7 +1152,7 @@ pub fn apply_styles_for_mode(doc: &mut crate::document::THTMLDocument, styleshee
             matches_tag_hover(sel) || matches_class_hover(sel) || matches_id_hover(sel)
         });
         let hover_style = if has_hover {
-            let mut h = oxiterm_proto::style::ComputedStyle::default();
+            let mut h = crate::table::default_style(node.attrs.table_role);
             for (selector, decls) in active.iter().map(|r| (&r.0, &r.1)) {
                 if matches_tag(selector) {
                     for decl in decls { apply_declaration(&mut h, decl); }
@@ -1172,8 +1191,7 @@ pub fn apply_styles_for_mode(doc: &mut crate::document::THTMLDocument, styleshee
             None
         };
 
-        node.style = new_style;
-        node.hover_style = hover_style;
+        (new_style, hover_style)
     }
 }
 

@@ -105,6 +105,79 @@ pub struct NodeAttributes {
     pub fit: Option<String>,
     /// `.riv` only: state-machine inputs bound to page-state keys, `Input=key; Other=key2`.
     pub rive_inputs: Option<String>,
+    /// U.Table: the role of a node the parser lowered from `<table>`, `<tr>`, `<th>` or `<td>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_role: Option<TableRole>,
+    /// U.Table: `align` of a `<th>`/`<td>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub align: Option<CellAlign>,
+    /// U.Table: `rows` of a `<table>`: the `List` state key whose items become body rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<String>,
+    /// U.Table: `row-action` of a `<table>`: the action of a generated row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row_action: Option<String>,
+    /// U.Table: `max-col` of a `<table>`: the widest a column may be, in cells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_col: Option<u16>,
+}
+
+/// What a `Box` lowered from table markup is (U.Table). The nodes are ordinary boxes and text
+/// for every renderer; the role drives the TCSS tag selector, the column-width pass, the data
+/// expansion and the accessibility tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TableRole {
+    /// `<table>`.
+    Table,
+    /// The implicit box that holds the body rows (and carries the scroll style of the table).
+    Body,
+    /// `<tr>`.
+    Row,
+    /// `<th>`.
+    HeaderCell,
+    /// `<td>`.
+    Cell,
+}
+
+impl TableRole {
+    /// The tag name a TCSS selector uses for this role (`body` has no tag of its own).
+    pub fn tag_name(self) -> &'static str {
+        match self {
+            TableRole::Table => "table",
+            TableRole::Body => "tbody",
+            TableRole::Row => "tr",
+            TableRole::HeaderCell => "th",
+            TableRole::Cell => "td",
+        }
+    }
+
+    /// Whether this role is a cell (`<th>` or `<td>`).
+    pub fn is_cell(self) -> bool {
+        matches!(self, TableRole::HeaderCell | TableRole::Cell)
+    }
+}
+
+/// `align` of a table cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CellAlign {
+    /// Content at the start (default).
+    Left,
+    /// Content at the end of the cell (numbers).
+    Right,
+    /// Content centred.
+    Center,
+}
+
+impl CellAlign {
+    /// Parses `left|right|center` (also `l|r|c`), case-insensitively.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "left" | "l" => Some(Self::Left),
+            "right" | "r" => Some(Self::Right),
+            "center" | "c" => Some(Self::Center),
+            _ => None,
+        }
+    }
 }
 
 /// The `src` of the `<img>` node a `<canvas>` element becomes: a scheme that is never a file.

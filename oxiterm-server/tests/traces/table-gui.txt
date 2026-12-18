@@ -1,0 +1,640 @@
+##### step 1: initial frame (only the head row)
+page: table_live.thtml
+notices: (none)
+state: builds=-
+grid:
+  size 80x24
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  |               id status dur|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  style 0: 0-79 fg=c15 bg=c0
+  style 1: 0-79 fg=c15 bg=c0
+  style 2: 0-79 fg=c15 bg=c0
+  style 3: 0-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
+  style 5: 0-79 fg=c15 bg=c0
+  style 6: 0-14 fg=c15 bg=c0 | 15-16 fg=c15 bg=c0 bold | 17-17 fg=c15 bg=c0 | 18-23 fg=c15 bg=c0 bold | 24-24 fg=c15 bg=c0 | 25-27 fg=c15 bg=c0 bold | 28-79 fg=c15 bg=c0
+  style 7: 0-79 fg=c15 bg=c0
+  style 8: 0-79 fg=c15 bg=c0
+  style 9: 0-79 fg=c15 bg=c0
+  style 10: 0-79 fg=c15 bg=c0
+  style 11: 0-79 fg=c15 bg=c0
+  style 12: 0-79 fg=c15 bg=c0
+  style 13: 0-79 fg=c15 bg=c0
+  style 14: 0-79 fg=c15 bg=c0
+  style 15: 0-79 fg=c15 bg=c0
+  style 16: 0-79 fg=c15 bg=c0
+  style 17: 0-79 fg=c15 bg=c0
+  style 18: 0-79 fg=c15 bg=c0
+  style 19: 0-79 fg=c15 bg=c0
+  style 20: 0-79 fg=c15 bg=c0
+  style 21: 0-79 fg=c15 bg=c0
+  style 22: 0-79 fg=c15 bg=c0
+  style 23: 0-79 fg=c15 bg=c0
+display_list:
+  Fill n0 (0.00,0.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n0 (15.00,6.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n1 (15.00,6.00 50.00x12.00) r=0.00 fg=c15 bg=c0
+  Fill n2 (15.00,6.00 48.00x12.00) r=0.00 fg=c15 bg=c0
+  Fill n3 (15.00,6.00 48.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n4 (15.00,6.00 3.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n5 (15.00,6.00 2.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n5 @(15.00,6.00) clip=(15.00,6.00 2.00x1.00) fg=c15 bg=c0 mods=b "id"
+  Fill n6 (18.00,6.00 7.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n7 (18.00,6.00 6.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n7 @(18.00,6.00) clip=(18.00,6.00 6.00x1.00) fg=c15 bg=c0 mods=b "status"
+  Fill n8 (25.00,6.00 4.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n9 (25.00,6.00 3.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n9 @(25.00,6.00) clip=(25.00,6.00 3.00x1.00) fg=c15 bg=c0 mods=b "dur"
+  Fill n10 (15.00,7.00 48.00x0.00) r=0.00 fg=c15 bg=c0
+aria:
+  v=1 focus=null
+  application (15.00,6.00 80.00x24.00) id=0 label=""
+    application (15.00,6.00 50.00x12.00) id=1 label=""
+      table (15.00,6.00 48.00x12.00) id=2 label=""
+        row (15.00,6.00 48.00x1.00) id=3 label=""
+          columnheader (15.00,6.00 3.00x1.00) id=4 label=""
+            text (15.00,6.00 2.00x1.00) id=5 label="id"
+          columnheader (18.00,6.00 7.00x1.00) id=6 label=""
+            text (18.00,6.00 6.00x1.00) id=7 label="status"
+          columnheader (25.00,6.00 4.00x1.00) id=8 label=""
+            text (25.00,6.00 3.00x1.00) id=9 label="dur"
+##### step 2: two builds
+page: table_live.thtml
+notices: (none)
+state: builds=List(["{\"cells\":[\"b-1\",\"queued\",\"-\"],\"id\":\"b-1\"}", "{\"cells\":[\"b-2\",{\"c\":\"ok\",\"t\":\"ok\"},\"1m 2s\"],\"id\":\"b-2\"}"])
+grid:
+  size 80x24
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  |               id  status   dur|
+  |               b-1 queued     -                                <|
+  |               b-2 ok     1m 2s|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  style 0: 0-79 fg=c15 bg=c0
+  style 1: 0-79 fg=c15 bg=c0
+  style 2: 0-79 fg=c15 bg=c0
+  style 3: 0-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
+  style 5: 0-79 fg=c15 bg=c0
+  style 6: 0-14 fg=c15 bg=c0 | 15-16 fg=c15 bg=c0 bold | 17-18 fg=c15 bg=c0 | 19-24 fg=c15 bg=c0 bold | 25-27 fg=c15 bg=c0 | 28-30 fg=c15 bg=c0 bold | 31-79 fg=c15 bg=c0
+  style 7: 0-62 fg=c15 bg=c0 | 63-63 fg=c51 bg=reset bold | 64-79 fg=c15 bg=c0
+  style 8: 0-18 fg=c15 bg=c0 | 19-25 fg=#4ade80 bg=c0 | 26-79 fg=c15 bg=c0
+  style 9: 0-79 fg=c15 bg=c0
+  style 10: 0-79 fg=c15 bg=c0
+  style 11: 0-79 fg=c15 bg=c0
+  style 12: 0-79 fg=c15 bg=c0
+  style 13: 0-79 fg=c15 bg=c0
+  style 14: 0-79 fg=c15 bg=c0
+  style 15: 0-79 fg=c15 bg=c0
+  style 16: 0-79 fg=c15 bg=c0
+  style 17: 0-79 fg=c15 bg=c0
+  style 18: 0-79 fg=c15 bg=c0
+  style 19: 0-79 fg=c15 bg=c0
+  style 20: 0-79 fg=c15 bg=c0
+  style 21: 0-79 fg=c15 bg=c0
+  style 22: 0-79 fg=c15 bg=c0
+  style 23: 0-79 fg=c15 bg=c0
+display_list:
+  Fill n0 (0.00,0.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n0 (15.00,6.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n1 (15.00,6.00 50.00x12.00) r=0.00 fg=c15 bg=c0
+  Fill n2 (15.00,6.00 48.00x12.00) r=0.00 fg=c15 bg=c0
+  Fill n3 (15.00,6.00 48.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n4 (15.00,6.00 4.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n5 (15.00,6.00 2.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n5 @(15.00,6.00) clip=(15.00,6.00 2.00x1.00) fg=c15 bg=c0 mods=b "id"
+  Fill n6 (19.00,6.00 7.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n7 (19.00,6.00 6.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n7 @(19.00,6.00) clip=(19.00,6.00 6.00x1.00) fg=c15 bg=c0 mods=b "status"
+  Fill n8 (26.00,6.00 6.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n9 (28.00,6.00 3.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n9 @(28.00,6.00) clip=(28.00,6.00 3.00x1.00) fg=c15 bg=c0 mods=b "dur"
+  Fill n10 (15.00,7.00 48.00x2.00) r=0.00 fg=c15 bg=c0
+  Fill n17 (15.00,7.00 48.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n12 (15.00,7.00 4.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n11 (15.00,7.00 3.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n11 @(15.00,7.00) clip=(15.00,7.00 3.00x1.00) fg=c15 bg=c0 mods= "b-1"
+  Fill n14 (19.00,7.00 7.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n13 (19.00,7.00 6.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n13 @(19.00,7.00) clip=(19.00,7.00 6.00x1.00) fg=c15 bg=c0 mods= "queued"
+  Fill n16 (26.00,7.00 6.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n15 (30.00,7.00 1.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n15 @(30.00,7.00) clip=(30.00,7.00 1.00x1.00) fg=c15 bg=c0 mods= "-"
+  Fill n24 (15.00,8.00 48.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n19 (15.00,8.00 4.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n18 (15.00,8.00 3.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n18 @(15.00,8.00) clip=(15.00,8.00 3.00x1.00) fg=c15 bg=c0 mods= "b-2"
+  Fill n21 (19.00,8.00 7.00x1.00) r=0.00 fg=#4ade80 bg=c0
+  Fill n20 (19.00,8.00 2.00x1.00) r=0.00 fg=#4ade80 bg=c0
+  Text n20 @(19.00,8.00) clip=(19.00,8.00 2.00x1.00) fg=#4ade80 bg=c0 mods= "ok"
+  Fill n23 (26.00,8.00 6.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n22 (26.00,8.00 5.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n22 @(26.00,8.00) clip=(26.00,8.00 5.00x1.00) fg=c15 bg=c0 mods= "1m 2s"
+  CellGrid (63.00,7.00 1.00x1.00) cells=1
+    |<|
+aria:
+  v=1 focus=17
+  application (15.00,6.00 80.00x24.00) id=0 label=""
+    application (15.00,6.00 50.00x12.00) id=1 label=""
+      table (15.00,6.00 48.00x12.00) id=2 label=""
+        row (15.00,6.00 48.00x1.00) id=3 label=""
+          columnheader (15.00,6.00 4.00x1.00) id=4 label=""
+            text (15.00,6.00 2.00x1.00) id=5 label="id"
+          columnheader (19.00,6.00 7.00x1.00) id=6 label=""
+            text (19.00,6.00 6.00x1.00) id=7 label="status"
+          columnheader (26.00,6.00 6.00x1.00) id=8 label=""
+            text (28.00,6.00 3.00x1.00) id=9 label="dur"
+        rowgroup (15.00,7.00 48.00x2.00) id=10 label=""
+          row (15.00,7.00 48.00x1.00) action=true id=17 label=""
+            cell (15.00,7.00 4.00x1.00) id=12 label=""
+              text (15.00,7.00 3.00x1.00) id=11 label="b-1"
+            cell (19.00,7.00 7.00x1.00) id=14 label=""
+              text (19.00,7.00 6.00x1.00) id=13 label="queued"
+            cell (26.00,7.00 6.00x1.00) id=16 label=""
+              text (30.00,7.00 1.00x1.00) id=15 label="-"
+          row (15.00,8.00 48.00x1.00) action=true id=24 label=""
+            cell (15.00,8.00 4.00x1.00) id=19 label=""
+              text (15.00,8.00 3.00x1.00) id=18 label="b-2"
+            cell (19.00,8.00 7.00x1.00) id=21 label=""
+              text (19.00,8.00 2.00x1.00) id=20 label="ok"
+            cell (26.00,8.00 6.00x1.00) id=23 label=""
+              text (26.00,8.00 5.00x1.00) id=22 label="1m 2s"
+##### step 3: b-1 turns failed (class change, b-2 reused)
+page: table_live.thtml
+notices: (none)
+state: builds=List(["{\"cells\":[\"b-1\",{\"c\":\"failed\",\"t\":\"failed\"},\"9s\"],\"id\":\"b-1\"}", "{\"cells\":[\"b-2\",{\"c\":\"ok\",\"t\":\"ok\"},\"1m 2s\"],\"id\":\"b-2\"}"])
+grid:
+  size 80x24
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  |               id  status   dur|
+  |               b-1 failed    9s                                <|
+  |               b-2 ok     1m 2s|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  style 0: 0-79 fg=c15 bg=c0
+  style 1: 0-79 fg=c15 bg=c0
+  style 2: 0-79 fg=c15 bg=c0
+  style 3: 0-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
+  style 5: 0-79 fg=c15 bg=c0
+  style 6: 0-14 fg=c15 bg=c0 | 15-16 fg=c15 bg=c0 bold | 17-18 fg=c15 bg=c0 | 19-24 fg=c15 bg=c0 bold | 25-27 fg=c15 bg=c0 | 28-30 fg=c15 bg=c0 bold | 31-79 fg=c15 bg=c0
+  style 7: 0-18 fg=c15 bg=c0 | 19-25 fg=#ffffff bg=#c0392b | 26-62 fg=c15 bg=c0 | 63-63 fg=c51 bg=reset bold | 64-79 fg=c15 bg=c0
+  style 8: 0-18 fg=c15 bg=c0 | 19-25 fg=#4ade80 bg=c0 | 26-79 fg=c15 bg=c0
+  style 9: 0-79 fg=c15 bg=c0
+  style 10: 0-79 fg=c15 bg=c0
+  style 11: 0-79 fg=c15 bg=c0
+  style 12: 0-79 fg=c15 bg=c0
+  style 13: 0-79 fg=c15 bg=c0
+  style 14: 0-79 fg=c15 bg=c0
+  style 15: 0-79 fg=c15 bg=c0
+  style 16: 0-79 fg=c15 bg=c0
+  style 17: 0-79 fg=c15 bg=c0
+  style 18: 0-79 fg=c15 bg=c0
+  style 19: 0-79 fg=c15 bg=c0
+  style 20: 0-79 fg=c15 bg=c0
+  style 21: 0-79 fg=c15 bg=c0
+  style 22: 0-79 fg=c15 bg=c0
+  style 23: 0-79 fg=c15 bg=c0
+display_list:
+  Fill n0 (0.00,0.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n0 (15.00,6.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n1 (15.00,6.00 50.00x12.00) r=0.00 fg=c15 bg=c0
+  Fill n2 (15.00,6.00 48.00x12.00) r=0.00 fg=c15 bg=c0
+  Fill n3 (15.00,6.00 48.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n4 (15.00,6.00 4.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n5 (15.00,6.00 2.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n5 @(15.00,6.00) clip=(15.00,6.00 2.00x1.00) fg=c15 bg=c0 mods=b "id"
+  Fill n6 (19.00,6.00 7.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n7 (19.00,6.00 6.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n7 @(19.00,6.00) clip=(19.00,6.00 6.00x1.00) fg=c15 bg=c0 mods=b "status"
+  Fill n8 (26.00,6.00 6.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n9 (28.00,6.00 3.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n9 @(28.00,6.00) clip=(28.00,6.00 3.00x1.00) fg=c15 bg=c0 mods=b "dur"
+  Fill n10 (15.00,7.00 48.00x2.00) r=0.00 fg=c15 bg=c0
+  Fill n31 (15.00,7.00 48.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n26 (15.00,7.00 4.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n25 (15.00,7.00 3.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n25 @(15.00,7.00) clip=(15.00,7.00 3.00x1.00) fg=c15 bg=c0 mods= "b-1"
+  Fill n28 (19.00,7.00 7.00x1.00) r=0.00 fg=#ffffff bg=#c0392b
+  Fill n27 (19.00,7.00 6.00x1.00) r=0.00 fg=#ffffff bg=#c0392b
+  Text n27 @(19.00,7.00) clip=(19.00,7.00 6.00x1.00) fg=#ffffff bg=#c0392b mods= "failed"
+  Fill n30 (26.00,7.00 6.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n29 (29.00,7.00 2.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n29 @(29.00,7.00) clip=(29.00,7.00 2.00x1.00) fg=c15 bg=c0 mods= "9s"
+  Fill n24 (15.00,8.00 48.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n19 (15.00,8.00 4.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n18 (15.00,8.00 3.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n18 @(15.00,8.00) clip=(15.00,8.00 3.00x1.00) fg=c15 bg=c0 mods= "b-2"
+  Fill n21 (19.00,8.00 7.00x1.00) r=0.00 fg=#4ade80 bg=c0
+  Fill n20 (19.00,8.00 2.00x1.00) r=0.00 fg=#4ade80 bg=c0
+  Text n20 @(19.00,8.00) clip=(19.00,8.00 2.00x1.00) fg=#4ade80 bg=c0 mods= "ok"
+  Fill n23 (26.00,8.00 6.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n22 (26.00,8.00 5.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n22 @(26.00,8.00) clip=(26.00,8.00 5.00x1.00) fg=c15 bg=c0 mods= "1m 2s"
+  CellGrid (63.00,7.00 1.00x1.00) cells=1
+    |<|
+aria:
+  v=1 focus=31
+  application (15.00,6.00 80.00x24.00) id=0 label=""
+    application (15.00,6.00 50.00x12.00) id=1 label=""
+      table (15.00,6.00 48.00x12.00) id=2 label=""
+        row (15.00,6.00 48.00x1.00) id=3 label=""
+          columnheader (15.00,6.00 4.00x1.00) id=4 label=""
+            text (15.00,6.00 2.00x1.00) id=5 label="id"
+          columnheader (19.00,6.00 7.00x1.00) id=6 label=""
+            text (19.00,6.00 6.00x1.00) id=7 label="status"
+          columnheader (26.00,6.00 6.00x1.00) id=8 label=""
+            text (28.00,6.00 3.00x1.00) id=9 label="dur"
+        rowgroup (15.00,7.00 48.00x2.00) id=10 label=""
+          row (15.00,7.00 48.00x1.00) action=true id=31 label=""
+            cell (15.00,7.00 4.00x1.00) id=26 label=""
+              text (15.00,7.00 3.00x1.00) id=25 label="b-1"
+            cell (19.00,7.00 7.00x1.00) id=28 label=""
+              text (19.00,7.00 6.00x1.00) id=27 label="failed"
+            cell (26.00,7.00 6.00x1.00) id=30 label=""
+              text (29.00,7.00 2.00x1.00) id=29 label="9s"
+          row (15.00,8.00 48.00x1.00) action=true id=24 label=""
+            cell (15.00,8.00 4.00x1.00) id=19 label=""
+              text (15.00,8.00 3.00x1.00) id=18 label="b-2"
+            cell (19.00,8.00 7.00x1.00) id=21 label=""
+              text (19.00,8.00 2.00x1.00) id=20 label="ok"
+            cell (26.00,8.00 6.00x1.00) id=23 label=""
+              text (26.00,8.00 5.00x1.00) id=22 label="1m 2s"
+##### step 4: a new build on top
+page: table_live.thtml
+notices: (none)
+state: builds=List(["{\"cells\":[\"b-3\",\"running\",\"-\"],\"id\":\"b-3\"}", "{\"cells\":[\"b-1\",{\"c\":\"failed\",\"t\":\"failed\"},\"9s\"],\"id\":\"b-1\"}", "{\"cells\":[\"b-2\",{\"c\":\"ok\",\"t\":\"ok\"},\"1m 2s\"],\"id\":\"b-2\"}"])
+grid:
+  size 80x24
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  |               id  status    dur|
+  |               b-3 running     -|
+  |               b-1 failed     9s                               <|
+  |               b-2 ok      1m 2s|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  style 0: 0-79 fg=c15 bg=c0
+  style 1: 0-79 fg=c15 bg=c0
+  style 2: 0-79 fg=c15 bg=c0
+  style 3: 0-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
+  style 5: 0-79 fg=c15 bg=c0
+  style 6: 0-14 fg=c15 bg=c0 | 15-16 fg=c15 bg=c0 bold | 17-18 fg=c15 bg=c0 | 19-24 fg=c15 bg=c0 bold | 25-28 fg=c15 bg=c0 | 29-31 fg=c15 bg=c0 bold | 32-79 fg=c15 bg=c0
+  style 7: 0-79 fg=c15 bg=c0
+  style 8: 0-18 fg=c15 bg=c0 | 19-26 fg=#ffffff bg=#c0392b | 27-62 fg=c15 bg=c0 | 63-63 fg=c51 bg=reset bold | 64-79 fg=c15 bg=c0
+  style 9: 0-18 fg=c15 bg=c0 | 19-26 fg=#4ade80 bg=c0 | 27-79 fg=c15 bg=c0
+  style 10: 0-79 fg=c15 bg=c0
+  style 11: 0-79 fg=c15 bg=c0
+  style 12: 0-79 fg=c15 bg=c0
+  style 13: 0-79 fg=c15 bg=c0
+  style 14: 0-79 fg=c15 bg=c0
+  style 15: 0-79 fg=c15 bg=c0
+  style 16: 0-79 fg=c15 bg=c0
+  style 17: 0-79 fg=c15 bg=c0
+  style 18: 0-79 fg=c15 bg=c0
+  style 19: 0-79 fg=c15 bg=c0
+  style 20: 0-79 fg=c15 bg=c0
+  style 21: 0-79 fg=c15 bg=c0
+  style 22: 0-79 fg=c15 bg=c0
+  style 23: 0-79 fg=c15 bg=c0
+display_list:
+  Fill n0 (0.00,0.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n0 (15.00,6.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n1 (15.00,6.00 50.00x12.00) r=0.00 fg=c15 bg=c0
+  Fill n2 (15.00,6.00 48.00x12.00) r=0.00 fg=c15 bg=c0
+  Fill n3 (15.00,6.00 48.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n4 (15.00,6.00 4.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n5 (15.00,6.00 2.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n5 @(15.00,6.00) clip=(15.00,6.00 2.00x1.00) fg=c15 bg=c0 mods=b "id"
+  Fill n6 (19.00,6.00 8.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n7 (19.00,6.00 6.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n7 @(19.00,6.00) clip=(19.00,6.00 6.00x1.00) fg=c15 bg=c0 mods=b "status"
+  Fill n8 (27.00,6.00 6.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n9 (29.00,6.00 3.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n9 @(29.00,6.00) clip=(29.00,6.00 3.00x1.00) fg=c15 bg=c0 mods=b "dur"
+  Fill n10 (15.00,7.00 48.00x3.00) r=0.00 fg=c15 bg=c0
+  Fill n17 (15.00,7.00 48.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n12 (15.00,7.00 4.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n11 (15.00,7.00 3.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n11 @(15.00,7.00) clip=(15.00,7.00 3.00x1.00) fg=c15 bg=c0 mods= "b-3"
+  Fill n14 (19.00,7.00 8.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n13 (19.00,7.00 7.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n13 @(19.00,7.00) clip=(19.00,7.00 7.00x1.00) fg=c15 bg=c0 mods= "running"
+  Fill n16 (27.00,7.00 6.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n15 (31.00,7.00 1.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n15 @(31.00,7.00) clip=(31.00,7.00 1.00x1.00) fg=c15 bg=c0 mods= "-"
+  Fill n31 (15.00,8.00 48.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n26 (15.00,8.00 4.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n25 (15.00,8.00 3.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n25 @(15.00,8.00) clip=(15.00,8.00 3.00x1.00) fg=c15 bg=c0 mods= "b-1"
+  Fill n28 (19.00,8.00 8.00x1.00) r=0.00 fg=#ffffff bg=#c0392b
+  Fill n27 (19.00,8.00 6.00x1.00) r=0.00 fg=#ffffff bg=#c0392b
+  Text n27 @(19.00,8.00) clip=(19.00,8.00 6.00x1.00) fg=#ffffff bg=#c0392b mods= "failed"
+  Fill n30 (27.00,8.00 6.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n29 (30.00,8.00 2.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n29 @(30.00,8.00) clip=(30.00,8.00 2.00x1.00) fg=c15 bg=c0 mods= "9s"
+  Fill n24 (15.00,9.00 48.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n19 (15.00,9.00 4.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n18 (15.00,9.00 3.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n18 @(15.00,9.00) clip=(15.00,9.00 3.00x1.00) fg=c15 bg=c0 mods= "b-2"
+  Fill n21 (19.00,9.00 8.00x1.00) r=0.00 fg=#4ade80 bg=c0
+  Fill n20 (19.00,9.00 2.00x1.00) r=0.00 fg=#4ade80 bg=c0
+  Text n20 @(19.00,9.00) clip=(19.00,9.00 2.00x1.00) fg=#4ade80 bg=c0 mods= "ok"
+  Fill n23 (27.00,9.00 6.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n22 (27.00,9.00 5.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n22 @(27.00,9.00) clip=(27.00,9.00 5.00x1.00) fg=c15 bg=c0 mods= "1m 2s"
+  CellGrid (63.00,8.00 1.00x1.00) cells=1
+    |<|
+aria:
+  v=1 focus=31
+  application (15.00,6.00 80.00x24.00) id=0 label=""
+    application (15.00,6.00 50.00x12.00) id=1 label=""
+      table (15.00,6.00 48.00x12.00) id=2 label=""
+        row (15.00,6.00 48.00x1.00) id=3 label=""
+          columnheader (15.00,6.00 4.00x1.00) id=4 label=""
+            text (15.00,6.00 2.00x1.00) id=5 label="id"
+          columnheader (19.00,6.00 8.00x1.00) id=6 label=""
+            text (19.00,6.00 6.00x1.00) id=7 label="status"
+          columnheader (27.00,6.00 6.00x1.00) id=8 label=""
+            text (29.00,6.00 3.00x1.00) id=9 label="dur"
+        rowgroup (15.00,7.00 48.00x3.00) id=10 label=""
+          row (15.00,7.00 48.00x1.00) action=true id=17 label=""
+            cell (15.00,7.00 4.00x1.00) id=12 label=""
+              text (15.00,7.00 3.00x1.00) id=11 label="b-3"
+            cell (19.00,7.00 8.00x1.00) id=14 label=""
+              text (19.00,7.00 7.00x1.00) id=13 label="running"
+            cell (27.00,7.00 6.00x1.00) id=16 label=""
+              text (31.00,7.00 1.00x1.00) id=15 label="-"
+          row (15.00,8.00 48.00x1.00) action=true id=31 label=""
+            cell (15.00,8.00 4.00x1.00) id=26 label=""
+              text (15.00,8.00 3.00x1.00) id=25 label="b-1"
+            cell (19.00,8.00 8.00x1.00) id=28 label=""
+              text (19.00,8.00 6.00x1.00) id=27 label="failed"
+            cell (27.00,8.00 6.00x1.00) id=30 label=""
+              text (30.00,8.00 2.00x1.00) id=29 label="9s"
+          row (15.00,9.00 48.00x1.00) action=true id=24 label=""
+            cell (15.00,9.00 4.00x1.00) id=19 label=""
+              text (15.00,9.00 3.00x1.00) id=18 label="b-2"
+            cell (19.00,9.00 8.00x1.00) id=21 label=""
+              text (19.00,9.00 2.00x1.00) id=20 label="ok"
+            cell (27.00,9.00 6.00x1.00) id=23 label=""
+              text (27.00,9.00 5.00x1.00) id=22 label="1m 2s"
+##### step 5: two builds removed
+page: table_live.thtml
+notices: (none)
+state: builds=List(["{\"cells\":[\"b-2\",{\"c\":\"ok\",\"t\":\"ok\"},\"1m 2s\"],\"id\":\"b-2\"}"])
+grid:
+  size 80x24
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  |               id  status   dur|
+  |               b-2 ok     1m 2s                                <|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  style 0: 0-79 fg=c15 bg=c0
+  style 1: 0-79 fg=c15 bg=c0
+  style 2: 0-79 fg=c15 bg=c0
+  style 3: 0-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
+  style 5: 0-79 fg=c15 bg=c0
+  style 6: 0-14 fg=c15 bg=c0 | 15-16 fg=c15 bg=c0 bold | 17-18 fg=c15 bg=c0 | 19-24 fg=c15 bg=c0 bold | 25-27 fg=c15 bg=c0 | 28-30 fg=c15 bg=c0 bold | 31-79 fg=c15 bg=c0
+  style 7: 0-18 fg=c15 bg=c0 | 19-25 fg=#4ade80 bg=c0 | 26-62 fg=c15 bg=c0 | 63-63 fg=c51 bg=reset bold | 64-79 fg=c15 bg=c0
+  style 8: 0-79 fg=c15 bg=c0
+  style 9: 0-79 fg=c15 bg=c0
+  style 10: 0-79 fg=c15 bg=c0
+  style 11: 0-79 fg=c15 bg=c0
+  style 12: 0-79 fg=c15 bg=c0
+  style 13: 0-79 fg=c15 bg=c0
+  style 14: 0-79 fg=c15 bg=c0
+  style 15: 0-79 fg=c15 bg=c0
+  style 16: 0-79 fg=c15 bg=c0
+  style 17: 0-79 fg=c15 bg=c0
+  style 18: 0-79 fg=c15 bg=c0
+  style 19: 0-79 fg=c15 bg=c0
+  style 20: 0-79 fg=c15 bg=c0
+  style 21: 0-79 fg=c15 bg=c0
+  style 22: 0-79 fg=c15 bg=c0
+  style 23: 0-79 fg=c15 bg=c0
+display_list:
+  Fill n0 (0.00,0.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n0 (15.00,6.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n1 (15.00,6.00 50.00x12.00) r=0.00 fg=c15 bg=c0
+  Fill n2 (15.00,6.00 48.00x12.00) r=0.00 fg=c15 bg=c0
+  Fill n3 (15.00,6.00 48.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n4 (15.00,6.00 4.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n5 (15.00,6.00 2.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n5 @(15.00,6.00) clip=(15.00,6.00 2.00x1.00) fg=c15 bg=c0 mods=b "id"
+  Fill n6 (19.00,6.00 7.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n7 (19.00,6.00 6.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n7 @(19.00,6.00) clip=(19.00,6.00 6.00x1.00) fg=c15 bg=c0 mods=b "status"
+  Fill n8 (26.00,6.00 6.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n9 (28.00,6.00 3.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n9 @(28.00,6.00) clip=(28.00,6.00 3.00x1.00) fg=c15 bg=c0 mods=b "dur"
+  Fill n10 (15.00,7.00 48.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n24 (15.00,7.00 48.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n19 (15.00,7.00 4.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n18 (15.00,7.00 3.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n18 @(15.00,7.00) clip=(15.00,7.00 3.00x1.00) fg=c15 bg=c0 mods= "b-2"
+  Fill n21 (19.00,7.00 7.00x1.00) r=0.00 fg=#4ade80 bg=c0
+  Fill n20 (19.00,7.00 2.00x1.00) r=0.00 fg=#4ade80 bg=c0
+  Text n20 @(19.00,7.00) clip=(19.00,7.00 2.00x1.00) fg=#4ade80 bg=c0 mods= "ok"
+  Fill n23 (26.00,7.00 6.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n22 (26.00,7.00 5.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n22 @(26.00,7.00) clip=(26.00,7.00 5.00x1.00) fg=c15 bg=c0 mods= "1m 2s"
+  CellGrid (63.00,7.00 1.00x1.00) cells=1
+    |<|
+aria:
+  v=1 focus=24
+  application (15.00,6.00 80.00x24.00) id=0 label=""
+    application (15.00,6.00 50.00x12.00) id=1 label=""
+      table (15.00,6.00 48.00x12.00) id=2 label=""
+        row (15.00,6.00 48.00x1.00) id=3 label=""
+          columnheader (15.00,6.00 4.00x1.00) id=4 label=""
+            text (15.00,6.00 2.00x1.00) id=5 label="id"
+          columnheader (19.00,6.00 7.00x1.00) id=6 label=""
+            text (19.00,6.00 6.00x1.00) id=7 label="status"
+          columnheader (26.00,6.00 6.00x1.00) id=8 label=""
+            text (28.00,6.00 3.00x1.00) id=9 label="dur"
+        rowgroup (15.00,7.00 48.00x1.00) id=10 label=""
+          row (15.00,7.00 48.00x1.00) action=true id=24 label=""
+            cell (15.00,7.00 4.00x1.00) id=19 label=""
+              text (15.00,7.00 3.00x1.00) id=18 label="b-2"
+            cell (19.00,7.00 7.00x1.00) id=21 label=""
+              text (19.00,7.00 2.00x1.00) id=20 label="ok"
+            cell (26.00,7.00 6.00x1.00) id=23 label=""
+              text (26.00,7.00 5.00x1.00) id=22 label="1m 2s"
+##### step 6: empty list
+page: table_live.thtml
+notices: (none)
+state: builds=List([])
+grid:
+  size 80x24
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  |               id status dur|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  style 0: 0-79 fg=c15 bg=c0
+  style 1: 0-79 fg=c15 bg=c0
+  style 2: 0-79 fg=c15 bg=c0
+  style 3: 0-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
+  style 5: 0-79 fg=c15 bg=c0
+  style 6: 0-14 fg=c15 bg=c0 | 15-16 fg=c15 bg=c0 bold | 17-17 fg=c15 bg=c0 | 18-23 fg=c15 bg=c0 bold | 24-24 fg=c15 bg=c0 | 25-27 fg=c15 bg=c0 bold | 28-79 fg=c15 bg=c0
+  style 7: 0-79 fg=c15 bg=c0
+  style 8: 0-79 fg=c15 bg=c0
+  style 9: 0-79 fg=c15 bg=c0
+  style 10: 0-79 fg=c15 bg=c0
+  style 11: 0-79 fg=c15 bg=c0
+  style 12: 0-79 fg=c15 bg=c0
+  style 13: 0-79 fg=c15 bg=c0
+  style 14: 0-79 fg=c15 bg=c0
+  style 15: 0-79 fg=c15 bg=c0
+  style 16: 0-79 fg=c15 bg=c0
+  style 17: 0-79 fg=c15 bg=c0
+  style 18: 0-79 fg=c15 bg=c0
+  style 19: 0-79 fg=c15 bg=c0
+  style 20: 0-79 fg=c15 bg=c0
+  style 21: 0-79 fg=c15 bg=c0
+  style 22: 0-79 fg=c15 bg=c0
+  style 23: 0-79 fg=c15 bg=c0
+display_list:
+  Fill n0 (0.00,0.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n0 (15.00,6.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n1 (15.00,6.00 50.00x12.00) r=0.00 fg=c15 bg=c0
+  Fill n2 (15.00,6.00 48.00x12.00) r=0.00 fg=c15 bg=c0
+  Fill n3 (15.00,6.00 48.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n4 (15.00,6.00 3.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n5 (15.00,6.00 2.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n5 @(15.00,6.00) clip=(15.00,6.00 2.00x1.00) fg=c15 bg=c0 mods=b "id"
+  Fill n6 (18.00,6.00 7.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n7 (18.00,6.00 6.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n7 @(18.00,6.00) clip=(18.00,6.00 6.00x1.00) fg=c15 bg=c0 mods=b "status"
+  Fill n8 (25.00,6.00 4.00x1.00) r=0.00 fg=c15 bg=c0
+  Fill n9 (25.00,6.00 3.00x1.00) r=0.00 fg=c15 bg=c0
+  Text n9 @(25.00,6.00) clip=(25.00,6.00 3.00x1.00) fg=c15 bg=c0 mods=b "dur"
+  Fill n10 (15.00,7.00 48.00x0.00) r=0.00 fg=c15 bg=c0
+aria:
+  v=1 focus=null
+  application (15.00,6.00 80.00x24.00) id=0 label=""
+    application (15.00,6.00 50.00x12.00) id=1 label=""
+      table (15.00,6.00 48.00x12.00) id=2 label=""
+        row (15.00,6.00 48.00x1.00) id=3 label=""
+          columnheader (15.00,6.00 3.00x1.00) id=4 label=""
+            text (15.00,6.00 2.00x1.00) id=5 label="id"
+          columnheader (18.00,6.00 7.00x1.00) id=6 label=""
+            text (18.00,6.00 6.00x1.00) id=7 label="status"
+          columnheader (25.00,6.00 4.00x1.00) id=8 label=""
+            text (25.00,6.00 3.00x1.00) id=9 label="dur"

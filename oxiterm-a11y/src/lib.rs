@@ -21,6 +21,16 @@ pub enum AtSpRole {
     Panel,
     Entry,
     PushButton,
+    /// U.Table: a `<table>`.
+    Table,
+    /// U.Table: a `<tr>`.
+    Row,
+    /// U.Table: a `<td>`.
+    Cell,
+    /// U.Table: a `<th>`.
+    ColumnHeader,
+    /// U.Table: the body of a `<table>` (the rows below the head).
+    RowGroup,
 }
 
 /// Representation of an accessibility node within the AT-SPI compatible DOM.
@@ -51,8 +61,15 @@ pub fn build_a11y_tree(doc: &THTMLDocument) -> Vec<A11yNode> {
 
 fn build_a11y_node(doc: &THTMLDocument, id: NodeId, node: &oxiterm_proto::dom::Node) -> Option<A11yNode> {
     let role = match node.tag {
+        NodeTag::Box => match node.attrs.table_role {
+            Some(oxiterm_proto::dom::TableRole::Table) => AtSpRole::Table,
+            Some(oxiterm_proto::dom::TableRole::Row) => AtSpRole::Row,
+            Some(oxiterm_proto::dom::TableRole::Cell) => AtSpRole::Cell,
+            Some(oxiterm_proto::dom::TableRole::HeaderCell) => AtSpRole::ColumnHeader,
+            Some(oxiterm_proto::dom::TableRole::Body) => AtSpRole::RowGroup,
+            None => AtSpRole::Container,
+        },
         NodeTag::Screen => AtSpRole::Application,
-        NodeTag::Box => AtSpRole::Container,
         NodeTag::Text => AtSpRole::Label,
         NodeTag::Input => AtSpRole::TextInput,
         NodeTag::Button => AtSpRole::Button,
@@ -119,6 +136,9 @@ pub struct AriaNode {
     pub label: String,
     /// Current value of a textbox; always `None` for password inputs.
     pub value: Option<String>,
+    /// A clickable table row (U.Table): it keeps the `row` role and says it can be activated.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub action: bool,
     pub x: f32,
     pub y: f32,
     pub w: f32,
@@ -141,6 +161,11 @@ fn aria_role(role: AtSpRole) -> &'static str {
         AtSpRole::Image => "img",
         AtSpRole::Label => "text",
         AtSpRole::Container | AtSpRole::Panel => "group",
+        AtSpRole::Table => "table",
+        AtSpRole::Row => "row",
+        AtSpRole::Cell => "cell",
+        AtSpRole::ColumnHeader => "columnheader",
+        AtSpRole::RowGroup => "rowgroup",
     }
 }
 
@@ -188,14 +213,18 @@ fn aria_node(
     let is_password = node.tag == NodeTag::Input && node.attrs.input_type.as_deref() == Some("password");
     // Anything with an event-htmx action is clickable, whatever its tag (e.g. a <box> or
     // <text> used as a button), so it is announced as a button.
-    let role = if node.attrs.event_htmx.is_some() && node.tag != NodeTag::Input {
+    let is_row = n.role == AtSpRole::Row;
+    let role = if node.attrs.event_htmx.is_some() && node.tag != NodeTag::Input && !is_row {
         "button"
     } else {
         aria_role(n.role)
     };
     // Containers take no name from their own text: the parser stores raw markup such as
     // HTML comments there. Their content is exposed through their children instead.
-    let mut label = if matches!(node.tag, NodeTag::Box | NodeTag::Screen | NodeTag::For) {
+    // A table cell takes its name from `alt` (the full text of a cut cell); its text child is exposed as a child.
+    let mut label = if node.attrs.table_role.is_some() {
+        node.attrs.alt.clone().unwrap_or_default()
+    } else if matches!(node.tag, NodeTag::Box | NodeTag::Screen | NodeTag::For) {
         String::new()
     } else {
         n.label.trim().to_string()
@@ -230,13 +259,14 @@ fn aria_node(
         // The button's name already covers its text children.
     } else if role != "textbox" && role != "img" {
         for c in &n.children {
-            if let Some(ch) = aria_node(doc, layout, c, start, fixed_origin, false) {
+            // Cells of a row are kept even when empty: dropping one would shift the columns for a screen reader.
+            if let Some(ch) = aria_node(doc, layout, c, start, fixed_origin, is_row) {
                 children.push(ch);
             }
         }
     }
 
-    if !keep_empty && children.is_empty() && label.is_empty() && value.is_none() {
+    if !keep_empty && children.is_empty() && label.is_empty() && value.is_none() && node.attrs.table_role != Some(oxiterm_proto::dom::TableRole::Table) {
         return None;
     }
     Some(AriaNode {
@@ -244,6 +274,7 @@ fn aria_node(
         role,
         label,
         value,
+        action: is_row && node.attrs.event_htmx.is_some(),
         x: round2(ox + rect.x),
         y: round2(oy + rect.y),
         w: round2(rect.width.max(0.0)),
@@ -411,6 +442,7 @@ impl AriaCache {
             let Some(node) = doc.arena.get(id) else { continue };
             out.extend_from_slice(&(id.0 as u64).to_le_bytes());
             out.push(node.tag as u8);
+            out.push(match node.attrs.table_role { None => 0, Some(r) => 1 + r as u8 });
             Self::put_str(out, &node.text);
             Self::put_str(out, &node.attrs.placeholder);
             Self::put_str(out, &node.attrs.name);
@@ -508,6 +540,22 @@ fn fallback_recursive(doc: &THTMLDocument, node_id: NodeId, out: &mut String) {
     if let Some(node) = doc.arena.get(node_id) {
         match node.tag {
             NodeTag::Screen => {}
+            NodeTag::Box if node.attrs.table_role == Some(oxiterm_proto::dom::TableRole::Row) => {
+                // U.Table: one line per row, cells separated by " | " (the full text of a cut cell).
+                let cells: Vec<String> = node
+                    .children
+                    .iter()
+                    .filter_map(|c| doc.arena.get(*c))
+                    .map(|c| {
+                        c.attrs.alt.clone().unwrap_or_else(|| {
+                            c.children.iter().filter_map(|k| doc.arena.get(*k)).filter_map(|k| k.text.as_deref()).map(str::trim).collect::<Vec<_>>().join(" ")
+                        })
+                    })
+                    .collect();
+                out.push_str(&cells.join(" | "));
+                out.push('\n');
+                return;
+            }
             NodeTag::Box => {}
             NodeTag::For => {}
             NodeTag::Text => {
@@ -798,6 +846,75 @@ mod tests {
         flatten(&tree, &mut all);
         let b = all.iter().find(|n| n.role == "button").copied().unwrap();
         assert_eq!((b.x, b.w), (full.0, 2.0));
+    }
+
+    const TABLE_HTML: &str = r#"<screen><table>
+<tr><th>Target</th><th align="right">ms</th></tr>
+<tr event-htmx="open:1"><td>sort</td><td align="right">12</td></tr>
+<tr><td>a-very-long-name-that-is-cut-by-the-column-cap-here</td><td></td></tr>
+</table></screen>"#;
+
+    #[test]
+    fn table_roles_in_the_tree_and_the_aria_mirror() {
+        let (doc, layout) = aria_fixture(TABLE_HTML);
+        let tree = build_a11y_tree(&doc);
+        let mut roles = Vec::new();
+        fn walk(n: &A11yNode, out: &mut Vec<AtSpRole>) {
+            out.push(n.role);
+            n.children.iter().for_each(|c| walk(c, out));
+        }
+        walk(&tree[0], &mut roles);
+        assert_eq!(roles.iter().filter(|r| **r == AtSpRole::Table).count(), 1);
+        assert_eq!(roles.iter().filter(|r| **r == AtSpRole::RowGroup).count(), 1, "the body is a rowgroup, not a bare group");
+        assert_eq!(roles.iter().filter(|r| **r == AtSpRole::Row).count(), 3);
+        assert_eq!(roles.iter().filter(|r| **r == AtSpRole::ColumnHeader).count(), 2);
+        assert_eq!(roles.iter().filter(|r| **r == AtSpRole::Cell).count(), 4);
+
+        let aria = build_aria_tree(&doc, &layout, (0, 0), (0, 0));
+        let mut all = Vec::new();
+        flatten(&aria, &mut all);
+        let role = |r: &str| all.iter().filter(|n| n.role == r).count();
+        assert_eq!((role("table"), role("row"), role("columnheader"), role("cell")), (1, 3, 2, 4), "empty cells stay: a row keeps its columns");
+        assert_eq!(role("rowgroup"), 1);
+        assert_eq!(role("button"), 0, "a clickable row stays a row");
+        let clickable: Vec<_> = all.iter().filter(|n| n.role == "row" && n.action).collect();
+        assert_eq!(clickable.len(), 1);
+        let json = build_aria_json(&doc, &layout, None, (0, 0), (0, 0));
+        assert!(json.contains(r#""role":"row""#) && json.contains(r#""action":true"#));
+        assert!(!json.contains(r#""action":false"#), "action is only sent when true");
+    }
+
+    #[test]
+    fn a_cut_cell_is_named_with_its_full_text() {
+        let src = r#"<screen><table max-col="8"><tr><th>name</th></tr><tr><td>abcdefghijklmnop</td></tr></table></screen>"#;
+        let (doc, layout) = aria_fixture(src);
+        let aria = build_aria_tree(&doc, &layout, (0, 0), (0, 0));
+        let mut all = Vec::new();
+        flatten(&aria, &mut all);
+        let cell = all.iter().find(|n| n.role == "cell").unwrap();
+        assert_eq!(cell.label, "abcdefghijklmnop");
+        assert!(all.iter().any(|n| n.role == "text" && n.label == "abcdefg~"), "the painted text is the cut one");
+    }
+
+    #[test]
+    fn the_linear_fallback_prints_a_row_per_line() {
+        let doc = THTMLParser::parse(TABLE_HTML).unwrap();
+        let text = render_linear_fallback(&doc);
+        assert!(text.contains("Target | ms\n"), "{text}");
+        assert!(text.contains("sort | 12\n"), "{text}");
+        assert!(text.lines().any(|l| l.starts_with("a-very-long-name") && l.ends_with(" | ")), "the full text of a cut cell: {text}");
+    }
+
+    #[test]
+    fn the_aria_cache_sees_a_role_change() {
+        let (doc, layout) = aria_fixture(TABLE_HTML);
+        let mut cache = AriaCache::default();
+        let a = cache.json(&doc, &layout, None, (0, 0), (0, 0)).to_string();
+        let mut doc2 = doc.clone();
+        let cell = doc2.arena.iter().find(|(_, n)| n.attrs.table_role == Some(oxiterm_proto::dom::TableRole::Cell)).map(|(i, _)| i).unwrap();
+        doc2.arena.get_mut(cell).unwrap().attrs.table_role = Some(oxiterm_proto::dom::TableRole::HeaderCell);
+        let b = cache.json(&doc2, &layout, None, (0, 0), (0, 0)).to_string();
+        assert_ne!(a, b);
     }
 
     #[test]

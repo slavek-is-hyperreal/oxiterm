@@ -4,7 +4,7 @@
 //! and event attributes defensively to protect against injection and cross-site scripting (XSS) attacks.
 
 use crate::document::{ScriptTag, THTMLDocument};
-use oxiterm_proto::dom::{Node, NodeId, NodeTag, NodeAttributes};
+use oxiterm_proto::dom::{Node, NodeId, NodeTag, NodeAttributes, TableRole};
 use anyhow::{Result, anyhow};
 use nom::{
     bytes::complete::{tag, take_until, take_while1},
@@ -425,6 +425,8 @@ impl THTMLParser {
                 _ => format!("{:?}", e),
             }))?;
         
+        let mut nodes = nodes;
+        lower_tables(&mut nodes, false)?;
         let root_id = doc.root;
         for node in nodes {
             Self::insert_node_recursive(&mut doc, root_id, node)?;
@@ -434,6 +436,7 @@ impl THTMLParser {
         // correct specificity resolution and styling hierarchy.
         let stylesheet = crate::parser::tcss::parse_tcss(&style_content).unwrap_or_default();
         crate::parser::tcss::apply_styles_for_mode(&mut doc, &stylesheet, mode);
+        doc.arena.set_styles(crate::arena::ArenaStyles { sheet: stylesheet, mode });
         
         Self::default_canvas_boxes(&mut doc);
         Self::validate_media_nodes(&doc)?;
@@ -604,12 +607,18 @@ impl THTMLParser {
         // `<canvas>` (host:canvas@1) is an `<img>` whose source is the reserved `canvas:` scheme: it
         // lays out and falls back like an image, and the renderer draws the session's canvas in it.
         let is_canvas = input.starts_with("canvas") && !input[6..].starts_with(|c: char| c.is_alphanumeric() || c == '-');
+        let table_tag = if is_canvas { None } else { parse_table_tag(input) };
         let (input, tag_name) = if is_canvas {
             (&input[6..], NodeTag::Img)
+        } else if let Some((_, _, rest)) = table_tag {
+            (rest, NodeTag::Box)
         } else {
             context("Tag name", parse_tag_name)(input)?
         };
         let (input, mut attrs) = context("Attributes", parse_attributes)(input)?;
+        if let Some((role, _, _)) = table_tag {
+            attrs.table_role = role;
+        }
         if is_canvas {
             attrs.src = Some(oxiterm_proto::dom::CANVAS_SRC.to_string());
         } else if attrs.src.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(oxiterm_proto::dom::CANVAS_SRC)) {
@@ -636,6 +645,7 @@ impl THTMLParser {
                 attrs,
                 children: Vec::new(),
                 text: None,
+                unsupported: table_tag.and_then(|(r, n, _)| if r.is_none() { Some(n) } else { None }),
             }));
         }
 
@@ -644,7 +654,7 @@ impl THTMLParser {
         let mut current_input = input;
 
         loop {
-            let close_tag_name = if is_canvas { "canvas" } else { tag_name_to_str(tag_name) };
+            let close_tag_name = if is_canvas { "canvas" } else if let Some((_, n, _)) = table_tag { n } else { tag_name_to_str(tag_name) };
             if let Ok((rem, text)) = take_until::<&str, &str, VerboseError<&str>>("<")(current_input) {
                 if !text.is_empty() {
                     text_content.push_str(text);
@@ -683,6 +693,7 @@ impl THTMLParser {
             attrs,
             children,
             text,
+            unsupported: table_tag.and_then(|(r, n, _)| if r.is_none() { Some(n) } else { None }),
         }))
     }
 }
@@ -692,6 +703,112 @@ struct ParsedNode {
     attrs: NodeAttributes,
     children: Vec<ParsedNode>,
     text: Option<String>,
+    /// A table tag this parser knows but does not support (`<thead>`, `<caption>`, ...): refused by the lowering.
+    unsupported: Option<&'static str>,
+}
+
+/// Table tags and the role they lower to. Matched on a whole word: `<thead>` is not `<th>`.
+const TABLE_TAGS: [(&str, Option<TableRole>); 10] = [
+    ("table", Some(TableRole::Table)),
+    ("tr", Some(TableRole::Row)),
+    ("th", Some(TableRole::HeaderCell)),
+    ("td", Some(TableRole::Cell)),
+    ("thead", None),
+    ("tbody", None),
+    ("tfoot", None),
+    ("caption", None),
+    ("colgroup", None),
+    ("col", None),
+];
+
+/// Reads a table tag name at `input` (after `<`): the role (None = an unsupported table tag), the
+/// name, and the rest of the input. The match is exact (lower case), like every other tag: the close
+/// tag is matched literally, so a case-insensitive open would swallow the rest of the page.
+fn parse_table_tag(input: &str) -> Option<(Option<TableRole>, &'static str, &str)> {
+    let end = input.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).unwrap_or(input.len());
+    let word = &input[..end];
+    TABLE_TAGS.iter().find(|(n, _)| *n == word).map(|(n, r)| (*r, *n, &input[end..]))
+}
+
+/// Lowers `<table>`/`<tr>`/`<th>`/`<td>` to boxes and text (U.Table, spec section 2): checks the
+/// structure and the limits, wraps cell text in a `Text` child, splits the head rows from the body.
+fn lower_tables(nodes: &mut [ParsedNode], inside_table: bool) -> Result<()> {
+    for n in nodes.iter_mut() {
+        if let Some(name) = n.unsupported {
+            return Err(anyhow!("THTML Validation Error: <{name}> is not supported; a table is <table> of <tr> of <th>/<td> (leading <th> rows are the head)"));
+        }
+        match n.attrs.table_role {
+            Some(TableRole::Table) => {
+                if inside_table {
+                    return Err(anyhow!("THTML Validation Error: a <table> cannot be nested in a table (no column model for it)"));
+                }
+                lower_table(n)?;
+            }
+            Some(role) => {
+                return Err(anyhow!("THTML Validation Error: <{}> must be inside <table> (<tr> in <table>, <th>/<td> in <tr>)", role.tag_name()));
+            }
+            None => lower_tables(&mut n.children, inside_table)?,
+        }
+    }
+    Ok(())
+}
+
+fn lower_table(t: &mut ParsedNode) -> Result<()> {
+    use crate::table::{sanitize_cell, validate_row_action, DEFAULT_MAX_COL, MAX_CELLS, MAX_COLS};
+    if let Some(a) = t.attrs.row_action.as_deref() {
+        validate_row_action(a).map_err(|e| anyhow!("THTML Validation Error: <table> {e}"))?;
+    }
+    let max_col = t.attrs.max_col.unwrap_or(DEFAULT_MAX_COL);
+    // Text between the rows is a mistake (an unknown or upper-case tag is read as text by this parser): refuse it, never drop it.
+    if t.text.is_some() {
+        return Err(anyhow!("THTML Validation Error: <table> may only contain <tr> (found text or an unknown tag between rows; tags are lower case)"));
+    }
+    let mut rows = std::mem::take(&mut t.children);
+    let mut cells_total = 0usize;
+    for r in &mut rows {
+        if let Some(name) = r.unsupported {
+            return Err(anyhow!("THTML Validation Error: <{name}> is not supported; a table is <table> of <tr> of <th>/<td> (leading <th> rows are the head)"));
+        }
+        if r.attrs.table_role != Some(TableRole::Row) {
+            return Err(anyhow!("THTML Validation Error: <table> may only contain <tr>"));
+        }
+        if r.text.is_some() {
+            return Err(anyhow!("THTML Validation Error: <tr> may only contain <th> and <td> (found text or an unknown tag; tags are lower case)"));
+        }
+        if r.children.len() > MAX_COLS {
+            return Err(anyhow!("THTML Validation Error: a <tr> has {} cells; the limit is {MAX_COLS}", r.children.len()));
+        }
+        cells_total += r.children.len();
+        if cells_total > MAX_CELLS {
+            return Err(anyhow!("THTML Validation Error: the table has more than {MAX_CELLS} cells"));
+        }
+        for c in &mut r.children {
+            if let Some(name) = c.unsupported {
+                return Err(anyhow!("THTML Validation Error: <{name}> is not supported; a table is <table> of <tr> of <th>/<td> (leading <th> rows are the head)"));
+            }
+            if !c.attrs.table_role.is_some_and(TableRole::is_cell) {
+                return Err(anyhow!("THTML Validation Error: <tr> may only contain <th> and <td>"));
+            }
+            lower_tables(&mut c.children, true)?;
+            if c.children.iter().any(|k| !matches!(k.tag, NodeTag::Text | NodeTag::Button)) {
+                return Err(anyhow!("THTML Validation Error: a table cell may only hold text, <text> or <button> (other elements have no place in the column model)"));
+            }
+            if let Some(text) = c.text.take() {
+                let (short, cut) = sanitize_cell(&text, max_col);
+                if cut {
+                    c.attrs.alt = Some(sanitize_cell(&text, crate::table::MAX_MAX_COL).0);
+                }
+                let text = short;
+                c.children.insert(0, ParsedNode { tag: NodeTag::Text, attrs: NodeAttributes::default(), children: Vec::new(), text: Some(text), unsupported: None });
+            }
+        }
+    }
+    let head = rows.iter().take_while(|r| !r.children.is_empty() && r.children.iter().all(|c| c.attrs.table_role == Some(TableRole::HeaderCell))).count();
+    let body_rows = rows.split_off(head);
+    let body = ParsedNode { tag: NodeTag::Box, attrs: crate::table::role_attrs(TableRole::Body), children: body_rows, text: None, unsupported: None };
+    rows.push(body);
+    t.children = rows;
+    Ok(())
 }
 
 fn tag_name_to_str(tag: NodeTag) -> &'static str {
@@ -754,6 +871,10 @@ fn parse_attributes(mut input: &str) -> ParseResult<'_, NodeAttributes> {
             "bind-left" => attrs.bind_left = Some(value),
             "bind-opacity" => attrs.bind_opacity = Some(value),
             "bind-z-index" => attrs.bind_z_index = Some(value),
+            "align" => attrs.align = oxiterm_proto::dom::CellAlign::parse(&value),
+            "rows" => attrs.rows = Some(sanitize_htmx_value(&value)),
+            "row-action" => attrs.row_action = Some(sanitize_htmx_value(&value)),
+            "max-col" => attrs.max_col = value.trim().parse::<u16>().ok().map(|v| v.clamp(crate::table::MIN_MAX_COL, crate::table::MAX_MAX_COL)),
             "width" => attrs.px_width = value.trim().parse().ok(),
             "height" => attrs.px_height = value.trim().parse().ok(),
             "artboard" => attrs.artboard = Some(value),

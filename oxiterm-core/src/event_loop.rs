@@ -543,6 +543,8 @@ pub struct EventLoop {
     /// MUST be cleared in update_doc, resolve_and_load_page, and Reload handlers because
     /// NodeIds are arena-local and become invalid after a document swap.
     pub for_template_cache: HashMap<NodeId, Vec<NodeId>>,
+    /// Generated rows of data-bound tables (U.Table), by table node. Cleared with `for_template_cache`.
+    pub table_cache: HashMap<NodeId, crate::expand::TableCache>,
     /// Per-session DoR (denial-of-render) event throttle.
     pub throttle: crate::throttle::EventThrottle,
     /// Active pointer drag operation state.
@@ -868,6 +870,7 @@ impl EventLoop {
             redact_password_binds: false,
             password_keys: std::collections::HashSet::new(),
             for_template_cache: HashMap::new(),
+            table_cache: HashMap::new(),
             throttle: crate::throttle::EventThrottle::new(now),
             active_drag: None,
             animation_controller: crate::animation::AnimationController::new(),
@@ -926,6 +929,7 @@ impl EventLoop {
         self.doc = new_doc;
         self.page_gen = self.page_gen.wrapping_add(1);
         self.for_template_cache.clear();
+        self.table_cache.clear();
         self.active_drag = None;
         self.input_caret = None;
         self.hovered_node = None;
@@ -1335,6 +1339,9 @@ impl EventLoop {
                 self.session.state.write().apply_action(target);
                 self.try_dispatch(target);
                 self.script.observe_external_state(&*self.session.state.read());
+                // An `append:`/`clear:` on a list that a table shows must show at once (the same step
+                // as the script branch above runs through `expand_all_for_nodes`).
+                self.expand_all_tables();
             }
         }
     }
@@ -1431,6 +1438,65 @@ impl EventLoop {
                     tracing::warn!("expand_all_for_nodes: expand_for_node failed for {:?}: {}", for_id, e);
                 }
             }
+        }
+        self.expand_all_tables();
+    }
+
+    /// Expands the data-bound `<table rows="key">` nodes (U.Table). Rows that arrive or leave change
+    /// the tree, so the parent map and the focusable list are rebuilt (a click on a row that came
+    /// with a patch must find its `event-htmx`), the focus follows the rebuilt row of the same
+    /// record, and a hover or drag that pointed at a freed node is dropped.
+    fn expand_all_tables(&mut self) {
+        let tables: Vec<(NodeId, String)> = self
+            .doc
+            .arena
+            .iter()
+            .filter(|(_, n)| n.attrs.table_role == Some(oxiterm_proto::dom::TableRole::Table))
+            .filter_map(|(id, n)| n.attrs.rows.clone().map(|k| (id, k)))
+            .collect();
+        if tables.is_empty() {
+            return;
+        }
+        // Put a hovered table row's hover style back before any row is freed: the chain holds node ids
+        // that the arena reuses at once, and `update_hover` only un-swaps ids that still exist.
+        if self.hovered_chain.iter().any(|h| self.doc.arena.get(*h).is_some_and(|n| n.attrs.table_role.is_some())) {
+            self.update_hover(None);
+        }
+        let mut changed = false;
+        let mut focus_to = None;
+        for (tid, key) in tables {
+            let items = match self.session.state.read().get(&key) {
+                Some(crate::state::StateValue::List(l)) => l.clone(),
+                _ => Vec::new(),
+            };
+            match crate::expand::expand_table_rows(&mut self.doc, tid, &items, &mut self.table_cache) {
+                Ok(out) => {
+                    if !out.changed {
+                        continue;
+                    }
+                    changed = true;
+                    if let Some(f) = self.focused_node {
+                        if let Some((_, Some(rid))) = out.removed.iter().find(|(id, _)| *id == f) {
+                            focus_to = out.added.iter().find(|(_, r)| r.as_deref() == Some(rid.as_str())).map(|(id, _)| *id);
+                        }
+                    }
+                    let freed: std::collections::HashSet<NodeId> = out.freed.iter().copied().collect();
+                    if self.hovered_node.is_some_and(|h| freed.contains(&h)) {
+                        self.hovered_node = None;
+                    }
+                    if self.active_drag.as_ref().is_some_and(|d| freed.contains(&d.target_node)) {
+                        self.active_drag = None;
+                    }
+                }
+                Err(e) => tracing::warn!("expand_all_tables: {:?}: {}", tid, e),
+            }
+        }
+        if changed {
+            if let Some(f) = focus_to {
+                self.focused_node = Some(f);
+            }
+            self.rebuild_parent_map();
+            self.rebuild_focusable_nodes();
         }
     }
 

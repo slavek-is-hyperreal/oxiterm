@@ -1,0 +1,142 @@
+Fill n0 RectF { x: 0.0, y: 0.0, w: 40.0, h: 8.0 } r=0.0 fg=c15 bg=c0
+Fill n0 RectF { x: 0.0, y: 0.0, w: 40.0, h: 8.0 } r=0.0 fg=c15 bg=c0
+Fill n1 RectF { x: 0.0, y: 0.0, w: 40.0, h: 8.0 } r=0.0 fg=c15 bg=c0
+Fill n2 RectF { x: 0.0, y: 0.0, w: 40.0, h: 8.0 } r=0.0 fg=c15 bg=c0
+Fill n3 RectF { x: 0.0, y: 0.0, w: 40.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n4 RectF { x: 0.0, y: 0.0, w: 14.0, h: 1.0 } r=0.0 fg=#94a3b8 bg=c0
+Fill n5 RectF { x: 0.0, y: 0.0, w: 9.0, h: 1.0 } r=0.0 fg=#94a3b8 bg=c0
+Text n5 origin=(0.0,0.0) clip=RectF { x: 0.0, y: 0.0, w: 9.0, h: 1.0 } fg=#94a3b8 bg=c0 mods=Modifiers { bold: true, underline: false, italic: false } glyphs=9
+  'B' x=0.0 y=0.0 adv=1.0
+  'e' x=1.0 y=0.0 adv=1.0
+  'n' x=2.0 y=0.0 adv=1.0
+  'c' x=3.0 y=0.0 adv=1.0
+  'h' x=4.0 y=0.0 adv=1.0
+  'm' x=5.0 y=0.0 adv=1.0
+  'a' x=6.0 y=0.0 adv=1.0
+  'r' x=7.0 y=0.0 adv=1.0
+  'k' x=8.0 y=0.0 adv=1.0
+Fill n6 RectF { x: 14.0, y: 0.0, w: 7.0, h: 1.0 } r=0.0 fg=#94a3b8 bg=c0
+Fill n7 RectF { x: 14.0, y: 0.0, w: 6.0, h: 1.0 } r=0.0 fg=#94a3b8 bg=c0
+Text n7 origin=(14.0,0.0) clip=RectF { x: 14.0, y: 0.0, w: 6.0, h: 1.0 } fg=#94a3b8 bg=c0 mods=Modifiers { bold: true, underline: false, italic: false } glyphs=6
+  'A' x=0.0 y=0.0 adv=1.0
+  ' ' x=1.0 y=0.0 adv=1.0
+  '(' x=2.0 y=0.0 adv=1.0
+  'm' x=3.0 y=0.0 adv=1.0
+  's' x=4.0 y=0.0 adv=1.0
+  ')' x=5.0 y=0.0 adv=1.0
+Fill n8 RectF { x: 21.0, y: 0.0, w: 7.0, h: 1.0 } r=0.0 fg=#94a3b8 bg=c0
+Fill n9 RectF { x: 21.0, y: 0.0, w: 6.0, h: 1.0 } r=0.0 fg=#94a3b8 bg=c0
+Text n9 origin=(21.0,0.0) clip=RectF { x: 21.0, y: 0.0, w: 6.0, h: 1.0 } fg=#94a3b8 bg=c0 mods=Modifiers { bold: true, underline: false, italic: false } glyphs=6
+  'B' x=0.0 y=0.0 adv=1.0
+  ' ' x=1.0 y=0.0 adv=1.0
+  '(' x=2.0 y=0.0 adv=1.0
+  'm' x=3.0 y=0.0 adv=1.0
+  's' x=4.0 y=0.0 adv=1.0
+  ')' x=5.0 y=0.0 adv=1.0
+Fill n10 RectF { x: 28.0, y: 0.0, w: 6.0, h: 1.0 } r=0.0 fg=#94a3b8 bg=c0
+Fill n11 RectF { x: 28.0, y: 0.0, w: 5.0, h: 1.0 } r=0.0 fg=#94a3b8 bg=c0
+Text n11 origin=(28.0,0.0) clip=RectF { x: 28.0, y: 0.0, w: 5.0, h: 1.0 } fg=#94a3b8 bg=c0 mods=Modifiers { bold: true, underline: false, italic: false } glyphs=5
+  'R' x=0.0 y=0.0 adv=1.0
+  'a' x=1.0 y=0.0 adv=1.0
+  't' x=2.0 y=0.0 adv=1.0
+  'i' x=3.0 y=0.0 adv=1.0
+  'o' x=4.0 y=0.0 adv=1.0
+Fill n12 RectF { x: 0.0, y: 1.0, w: 40.0, h: 3.0 } r=0.0 fg=c15 bg=c0
+Fill n13 RectF { x: 0.0, y: 1.0, w: 40.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n14 RectF { x: 0.0, y: 1.0, w: 14.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n15 RectF { x: 0.0, y: 1.0, w: 4.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Text n15 origin=(0.0,1.0) clip=RectF { x: 0.0, y: 1.0, w: 4.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=4
+  's' x=0.0 y=0.0 adv=1.0
+  'o' x=1.0 y=0.0 adv=1.0
+  'r' x=2.0 y=0.0 adv=1.0
+  't' x=3.0 y=0.0 adv=1.0
+Fill n16 RectF { x: 14.0, y: 1.0, w: 7.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n17 RectF { x: 16.0, y: 1.0, w: 4.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Text n17 origin=(16.0,1.0) clip=RectF { x: 16.0, y: 1.0, w: 4.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=4
+  '1' x=0.0 y=0.0 adv=1.0
+  '2' x=1.0 y=0.0 adv=1.0
+  '.' x=2.0 y=0.0 adv=1.0
+  '4' x=3.0 y=0.0 adv=1.0
+Fill n18 RectF { x: 21.0, y: 1.0, w: 7.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n19 RectF { x: 23.0, y: 1.0, w: 4.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Text n19 origin=(23.0,1.0) clip=RectF { x: 23.0, y: 1.0, w: 4.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=4
+  '1' x=0.0 y=0.0 adv=1.0
+  '0' x=1.0 y=0.0 adv=1.0
+  '.' x=2.0 y=0.0 adv=1.0
+  '1' x=3.0 y=0.0 adv=1.0
+Fill n20 RectF { x: 28.0, y: 1.0, w: 6.0, h: 1.0 } r=0.0 fg=#4ade80 bg=c0
+Fill n21 RectF { x: 29.0, y: 1.0, w: 4.0, h: 1.0 } r=0.0 fg=#4ade80 bg=c0
+Text n21 origin=(29.0,1.0) clip=RectF { x: 29.0, y: 1.0, w: 4.0, h: 1.0 } fg=#4ade80 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=4
+  '0' x=0.0 y=0.0 adv=1.0
+  '.' x=1.0 y=0.0 adv=1.0
+  '8' x=2.0 y=0.0 adv=1.0
+  '1' x=3.0 y=0.0 adv=1.0
+Fill n22 RectF { x: 0.0, y: 2.0, w: 40.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n23 RectF { x: 0.0, y: 2.0, w: 14.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n24 RectF { x: 0.0, y: 2.0, w: 13.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Text n24 origin=(0.0,2.0) clip=RectF { x: 0.0, y: 2.0, w: 13.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=13
+  'j' x=0.0 y=0.0 adv=1.0
+  's' x=1.0 y=0.0 adv=1.0
+  'o' x=2.0 y=0.0 adv=1.0
+  'n' x=3.0 y=0.0 adv=1.0
+  '_' x=4.0 y=0.0 adv=1.0
+  't' x=5.0 y=0.0 adv=1.0
+  'o' x=6.0 y=0.0 adv=1.0
+  'k' x=7.0 y=0.0 adv=1.0
+  'e' x=8.0 y=0.0 adv=1.0
+  'n' x=9.0 y=0.0 adv=1.0
+  'i' x=10.0 y=0.0 adv=1.0
+  'z' x=11.0 y=0.0 adv=1.0
+  'e' x=12.0 y=0.0 adv=1.0
+Fill n25 RectF { x: 14.0, y: 2.0, w: 7.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n26 RectF { x: 14.0, y: 2.0, w: 6.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Text n26 origin=(14.0,2.0) clip=RectF { x: 14.0, y: 2.0, w: 6.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=6
+  '1' x=0.0 y=0.0 adv=1.0
+  '0' x=1.0 y=0.0 adv=1.0
+  '4' x=2.0 y=0.0 adv=1.0
+  '.' x=3.0 y=0.0 adv=1.0
+  '2' x=4.0 y=0.0 adv=1.0
+  '5' x=5.0 y=0.0 adv=1.0
+Fill n27 RectF { x: 21.0, y: 2.0, w: 7.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n28 RectF { x: 23.0, y: 2.0, w: 4.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Text n28 origin=(23.0,2.0) clip=RectF { x: 23.0, y: 2.0, w: 4.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=4
+  '9' x=0.0 y=0.0 adv=1.0
+  '8' x=1.0 y=0.0 adv=1.0
+  '.' x=2.0 y=0.0 adv=1.0
+  '0' x=3.0 y=0.0 adv=1.0
+Fill n29 RectF { x: 28.0, y: 2.0, w: 6.0, h: 1.0 } r=0.0 fg=#4ade80 bg=c0
+Fill n30 RectF { x: 29.0, y: 2.0, w: 4.0, h: 1.0 } r=0.0 fg=#4ade80 bg=c0
+Text n30 origin=(29.0,2.0) clip=RectF { x: 29.0, y: 2.0, w: 4.0, h: 1.0 } fg=#4ade80 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=4
+  '0' x=0.0 y=0.0 adv=1.0
+  '.' x=1.0 y=0.0 adv=1.0
+  '9' x=2.0 y=0.0 adv=1.0
+  '4' x=3.0 y=0.0 adv=1.0
+Fill n31 RectF { x: 0.0, y: 3.0, w: 40.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n32 RectF { x: 0.0, y: 3.0, w: 14.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n33 RectF { x: 0.0, y: 3.0, w: 6.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Text n33 origin=(0.0,3.0) clip=RectF { x: 0.0, y: 3.0, w: 6.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=6
+  'm' x=0.0 y=0.0 adv=1.0
+  'a' x=1.0 y=0.0 adv=1.0
+  't' x=2.0 y=0.0 adv=1.0
+  'm' x=3.0 y=0.0 adv=1.0
+  'u' x=4.0 y=0.0 adv=1.0
+  'l' x=5.0 y=0.0 adv=1.0
+Fill n34 RectF { x: 14.0, y: 3.0, w: 7.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n35 RectF { x: 17.0, y: 3.0, w: 3.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Text n35 origin=(17.0,3.0) clip=RectF { x: 17.0, y: 3.0, w: 3.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=3
+  '7' x=0.0 y=0.0 adv=1.0
+  '.' x=1.0 y=0.0 adv=1.0
+  '0' x=2.0 y=0.0 adv=1.0
+Fill n36 RectF { x: 21.0, y: 3.0, w: 7.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n37 RectF { x: 24.0, y: 3.0, w: 3.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Text n37 origin=(24.0,3.0) clip=RectF { x: 24.0, y: 3.0, w: 3.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=3
+  '9' x=0.0 y=0.0 adv=1.0
+  '.' x=1.0 y=0.0 adv=1.0
+  '9' x=2.0 y=0.0 adv=1.0
+Fill n38 RectF { x: 28.0, y: 3.0, w: 6.0, h: 1.0 } r=0.0 fg=#f87171 bg=c0
+Fill n39 RectF { x: 29.0, y: 3.0, w: 4.0, h: 1.0 } r=0.0 fg=#f87171 bg=c0
+Text n39 origin=(29.0,3.0) clip=RectF { x: 29.0, y: 3.0, w: 4.0, h: 1.0 } fg=#f87171 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=4
+  '1' x=0.0 y=0.0 adv=1.0
+  '.' x=1.0 y=0.0 adv=1.0
+  '4' x=2.0 y=0.0 adv=1.0
+  '1' x=3.0 y=0.0 adv=1.0

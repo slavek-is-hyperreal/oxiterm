@@ -52,6 +52,10 @@ fn validate_template_node(doc: &THTMLDocument, node_id: NodeId) -> Result<()> {
         bail!("Bindings in template are not supported in v1");
     }
     // One `<canvas>` per page: a template would clone it per item (BAD ACTOR 8.Draw D-03).
+    // A data-bound table keeps generated rows and a cache keyed by its node id; a template clone per item would leak both.
+    if node.attrs.rows.is_some() {
+        bail!("a <table rows> cannot be repeated by a <for> template");
+    }
     if node.attrs.src.as_deref() == Some(oxiterm_proto::dom::CANVAS_SRC) {
         bail!("a <canvas> cannot be repeated by a <for> template (one canvas per page)");
     }
@@ -85,6 +89,214 @@ fn clone_node_replacing_item(
     }
     doc.arena.get_mut(new_id).unwrap().children = new_children;
     Ok(new_id)
+}
+
+// ---------------------------------------------------------------------------------------------
+// U.Table: data-bound table rows (docs/stages/U.Table/spec.md, sections 3.2, 5, 6, 8)
+// ---------------------------------------------------------------------------------------------
+
+use oxiterm_proto::dom::{CellAlign, TableRole};
+use oxiterm_renderer::table::{self, CellSpec, RowSpec};
+
+/// One generated row kept between expansions.
+#[derive(Debug, Clone)]
+struct GenRow {
+    /// The list item the row was built from.
+    key: String,
+    /// How many identical items came before it (identical items are separate rows).
+    occurrence: u32,
+    id: NodeId,
+    /// The row id of the item (for moving focus to the rebuilt row of the same record).
+    rid: Option<String>,
+}
+
+/// What the expansion remembers of one `<table rows="...">` between patches.
+#[derive(Debug, Default)]
+pub struct TableCache {
+    /// The static rows of the body (the template), in order.
+    static_body: Vec<NodeId>,
+    rows: Vec<GenRow>,
+    /// The "(+N rows not shown)" row, if shown: (N, node). Kept apart from `rows` so no item can collide with it.
+    notice: Option<(usize, NodeId)>,
+}
+
+/// What one table expansion did, for the event loop (focus, hover, parent map).
+#[derive(Debug, Default)]
+pub struct TableOutcome {
+    /// The row list or any row changed.
+    pub changed: bool,
+    /// Rows that were freed, with their row ids.
+    pub removed: Vec<(NodeId, Option<String>)>,
+    /// Rows that were built, with their row ids.
+    pub added: Vec<(NodeId, Option<String>)>,
+    /// Every node id that was freed (rows, cells, text).
+    pub freed: Vec<NodeId>,
+}
+
+fn cell_text(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+fn cell_from_json(v: &serde_json::Value) -> CellSpec {
+    match v {
+        serde_json::Value::Object(o) => CellSpec {
+            text: o.get("t").map(cell_text).unwrap_or_default(),
+            class: o.get("c").and_then(|c| c.as_str()).unwrap_or("").to_string(),
+            align: o.get("a").and_then(|a| a.as_str()).and_then(CellAlign::parse),
+        },
+        other => CellSpec { text: cell_text(other), ..Default::default() },
+    }
+}
+
+/// Reads one list item as a row (spec section 3.2). Anything that is not one of the three formats
+/// becomes a one-cell row with the item text, so a bad item is visible.
+pub fn parse_row_item(item: &str) -> RowSpec {
+    let t = item.trim_start();
+    if t.starts_with('{') || t.starts_with('[') {
+        match serde_json::from_str::<serde_json::Value>(t) {
+            Ok(serde_json::Value::Object(o)) => {
+                return RowSpec {
+                    id: o.get("id").map(cell_text).filter(|s| !s.is_empty()),
+                    class: o.get("class").and_then(|c| c.as_str()).unwrap_or("").to_string(),
+                    cells: o.get("cells").and_then(|c| c.as_array()).map(|a| a.iter().take(table::MAX_COLS).map(cell_from_json).collect()).unwrap_or_default(),
+                };
+            }
+            Ok(serde_json::Value::Array(a)) => {
+                return RowSpec { id: None, class: String::new(), cells: a.iter().take(table::MAX_COLS).map(cell_from_json).collect() };
+            }
+            _ => {}
+        }
+        return RowSpec { cells: vec![CellSpec { text: item.to_string(), ..Default::default() }], ..Default::default() };
+    }
+    RowSpec { cells: item.split('\t').take(table::MAX_COLS).map(|c| CellSpec { text: c.to_string(), ..Default::default() }).collect(), ..Default::default() }
+}
+
+fn count_cells(doc: &THTMLDocument, id: NodeId) -> usize {
+    let Some(n) = doc.arena.get(id) else { return 0 };
+    n.children
+        .iter()
+        .filter_map(|c| doc.arena.get(*c).map(|k| (c, k)))
+        .map(|(c, k)| match k.attrs.table_role {
+            Some(TableRole::Row) => k.children.len(),
+            Some(TableRole::Body) => count_cells(doc, *c),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// Expands the generated rows of the table `table_id` from `items` (spec section 6): rows whose
+/// item is unchanged keep their nodes, the others are built (and styled from the page stylesheet),
+/// and rows that are gone are freed.
+///
+/// # Errors
+///
+/// When `table_id` is not a lowered `<table>`.
+pub fn expand_table_rows(doc: &mut THTMLDocument, table_id: NodeId, items: &[String], cache: &mut HashMap<NodeId, TableCache>) -> Result<TableOutcome> {
+    let (action, max_col, body_id, col_aligns, static_cells) = {
+        let t = doc.arena.get(table_id).ok_or_else(|| anyhow::anyhow!("Table node not found"))?;
+        if t.attrs.table_role != Some(TableRole::Table) {
+            bail!("Node is not a table");
+        }
+        let body = t
+            .children
+            .iter()
+            .copied()
+            .find(|c| doc.arena.get(*c).is_some_and(|n| n.attrs.table_role == Some(TableRole::Body)))
+            .ok_or_else(|| anyhow::anyhow!("table has no body"))?;
+        // The head row that gives the column alignment: the first row of only header cells.
+        let aligns: Vec<Option<CellAlign>> = t
+            .children
+            .iter()
+            .filter_map(|c| doc.arena.get(*c))
+            .find(|r| r.attrs.table_role == Some(TableRole::Row))
+            .map(|r| r.children.iter().filter_map(|c| doc.arena.get(*c)).map(|c| c.attrs.align).collect())
+            .unwrap_or_default();
+        (t.attrs.row_action.clone(), t.attrs.max_col.unwrap_or(table::DEFAULT_MAX_COL), body, aligns, count_cells(doc, table_id))
+    };
+    let entry = cache.entry(table_id).or_default();
+    if entry.rows.is_empty() && entry.static_body.is_empty() {
+        entry.static_body = doc.arena.get(body_id).map(|b| b.children.clone()).unwrap_or_default();
+    }
+    // Old generated rows by (item, occurrence).
+    let mut old: HashMap<(String, u32), GenRow> = entry.rows.drain(..).map(|r| ((r.key.clone(), r.occurrence), r)).collect();
+    let old_notice = entry.notice.take();
+    let mut notice: Option<(usize, NodeId)> = None;
+    let static_len = entry.static_body.len();
+    let old_order: Vec<NodeId> = doc.arena.get(body_id).map(|b| b.children.iter().skip(static_len).copied().collect()).unwrap_or_default();
+    let mut budget = table::MAX_CELLS.saturating_sub(static_cells);
+    let mut seen: HashMap<&str, u32> = HashMap::new();
+    let mut new_rows: Vec<GenRow> = Vec::with_capacity(items.len().min(table::MAX_GENERATED_ROWS));
+    let mut out = TableOutcome::default();
+    let mut built_roots = Vec::new();
+    let mut shown = 0usize;
+    for item in items.iter().take(table::MAX_GENERATED_ROWS) {
+        if budget == 0 {
+            break;
+        }
+        let occ = seen.entry(item.as_str()).or_insert(0);
+        let occurrence = *occ;
+        *occ += 1;
+        if let Some(r) = old.remove(&(item.clone(), occurrence)) {
+            budget = budget.saturating_sub(doc.arena.get(r.id).map_or(0, |n| n.children.len()));
+            new_rows.push(r);
+            shown += 1;
+            continue;
+        }
+        let spec = parse_row_item(item);
+        if spec.cells.len() > budget {
+            break;
+        }
+        budget -= spec.cells.len();
+        let rid = spec.id.clone().filter(|i| table::valid_id(i));
+        let id = table::build_row(doc, &spec, &col_aligns, max_col, action.as_deref());
+        built_roots.push(id);
+        out.added.push((id, rid.clone()));
+        new_rows.push(GenRow { key: item.clone(), occurrence, id, rid });
+        shown += 1;
+    }
+    if shown < items.len() {
+        let more = items.len() - shown;
+        match old_notice {
+            Some((n, id)) if n == more => notice = Some((more, id)),
+            _ => {
+                let spec = RowSpec { cells: vec![CellSpec { text: format!("(+{more} rows not shown)"), class: "table-more".into(), ..Default::default() }], ..Default::default() };
+                let id = table::build_row(doc, &spec, &col_aligns, 40, None);
+                built_roots.push(id);
+                out.added.push((id, None));
+                notice = Some((more, id));
+            }
+        }
+    }
+    if let Some((_, id)) = old_notice {
+        if notice.map(|n| n.1) != Some(id) {
+            out.removed.push((id, None));
+            out.freed.extend(table::free_subtree(doc, id));
+        }
+    }
+    for (_, r) in old {
+        out.removed.push((r.id, r.rid.clone()));
+        out.freed.extend(table::free_subtree(doc, r.id));
+    }
+    table::restyle_nodes(doc, &built_roots);
+    let new_order: Vec<NodeId> = new_rows.iter().map(|r| r.id).chain(notice.map(|n| n.1)).collect();
+    out.changed = new_order != old_order || !out.removed.is_empty() || !out.added.is_empty();
+    if out.changed {
+        let entry = cache.get_mut(&table_id).expect("entry exists");
+        let mut children = entry.static_body.clone();
+        children.extend(new_order);
+        if let Some(b) = doc.arena.get_mut(body_id) {
+            b.children = children;
+        }
+        doc.mark_dirty(body_id);
+    }
+    let e = cache.get_mut(&table_id).expect("entry exists");
+    e.rows = new_rows;
+    e.notice = notice;
+    Ok(out)
 }
 
 #[cfg(test)]

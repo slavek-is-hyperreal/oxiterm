@@ -1,0 +1,158 @@
+Fill n0 RectF { x: 0.0, y: 0.0, w: 40.0, h: 8.0 } r=0.0 fg=c15 bg=c0
+Fill n0 RectF { x: 0.0, y: 0.0, w: 40.0, h: 8.0 } r=0.0 fg=c15 bg=c0
+Fill n1 RectF { x: 0.0, y: 0.0, w: 40.0, h: 8.0 } r=0.0 fg=c15 bg=c0
+Fill n2 RectF { x: 0.0, y: 0.0, w: 40.0, h: 8.0 } r=0.0 fg=c15 bg=c0
+Fill n3 RectF { x: 0.0, y: 0.0, w: 40.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n4 RectF { x: 0.0, y: 0.0, w: 12.0, h: 1.0 } r=0.0 fg=#94a3b8 bg=c0
+Fill n5 RectF { x: 0.0, y: 0.0, w: 9.531666, h: 1.0 } r=0.0 fg=#94a3b8 bg=c0
+Text n5 origin=(0.0,0.0) clip=RectF { x: 0.0, y: 0.0, w: 9.531666, h: 1.0 } fg=#94a3b8 bg=c0 mods=Modifiers { bold: true, underline: false, italic: false } glyphs=9
+  run face=1 size=16.0 line_height=1.0 baseline=0.8104 faces=[] clusters=[]
+  'B' x=0.0 y=0.0 adv=1.1083333
+  'e' x=1.1083333 y=0.0 adv=0.99499995
+  'n' x=2.1033335 y=0.0 adv=1.0833333
+  'c' x=3.1866667 y=0.0 adv=0.8599999
+  'h' x=4.0466666 y=0.0 adv=1.0833333
+  'm' x=5.13 y=0.0 adv=1.625
+  'a' x=6.7549996 y=0.0 adv=0.9983333
+  'r' x=7.753333 y=0.0 adv=0.74499995
+  'k' x=8.498333 y=0.0 adv=1.0333333
+Fill n6 RectF { x: 12.0, y: 0.0, w: 7.0, h: 1.0 } r=0.0 fg=#94a3b8 bg=c0
+Fill n7 RectF { x: 12.821668, y: 0.0, w: 5.1783323, h: 1.0 } r=0.0 fg=#94a3b8 bg=c0
+Text n7 origin=(12.821668,0.0) clip=RectF { x: 12.821668, y: 0.0, w: 5.1783323, h: 1.0 } fg=#94a3b8 bg=c0 mods=Modifiers { bold: true, underline: false, italic: false } glyphs=6
+  run face=1 size=16.0 line_height=1.0 baseline=0.8104 faces=[] clusters=[]
+  'A' x=0.0 y=0.0 adv=1.1533332
+  ' ' x=1.1533332 y=0.0 adv=0.4333333
+  '(' x=1.5866666 y=0.0 adv=0.56499994
+  'm' x=2.1516664 y=0.0 adv=1.625
+  's' x=3.7766662 y=0.0 adv=0.8366666
+  ')' x=4.6133327 y=0.0 adv=0.56499994
+Fill n8 RectF { x: 19.0, y: 0.0, w: 7.0, h: 1.0 } r=0.0 fg=#94a3b8 bg=c0
+Fill n9 RectF { x: 19.866667, y: 0.0, w: 5.1333327, h: 1.0 } r=0.0 fg=#94a3b8 bg=c0
+Text n9 origin=(19.866667,0.0) clip=RectF { x: 19.866667, y: 0.0, w: 5.1333327, h: 1.0 } fg=#94a3b8 bg=c0 mods=Modifiers { bold: true, underline: false, italic: false } glyphs=6
+  run face=1 size=16.0 line_height=1.0 baseline=0.8104 faces=[] clusters=[]
+  'B' x=0.0 y=0.0 adv=1.1083333
+  ' ' x=1.1083333 y=0.0 adv=0.4333333
+  '(' x=1.5416666 y=0.0 adv=0.56499994
+  'm' x=2.1066666 y=0.0 adv=1.625
+  's' x=3.7316663 y=0.0 adv=0.8366666
+  ')' x=4.5683327 y=0.0 adv=0.56499994
+Fill n10 RectF { x: 26.0, y: 0.0, w: 6.0, h: 1.0 } r=0.0 fg=#94a3b8 bg=c0
+Fill n11 RectF { x: 26.645, y: 0.0, w: 4.3549995, h: 1.0 } r=0.0 fg=#94a3b8 bg=c0
+Text n11 origin=(26.645,0.0) clip=RectF { x: 26.645, y: 0.0, w: 4.3549995, h: 1.0 } fg=#94a3b8 bg=c0 mods=Modifiers { bold: true, underline: false, italic: false } glyphs=5
+  run face=1 size=16.0 line_height=1.0 baseline=0.8104 faces=[] clusters=[]
+  'R' x=0.0 y=0.0 adv=1.0933334
+  'a' x=1.0933334 y=0.0 adv=0.9983333
+  't' x=2.0916665 y=0.0 adv=0.7233333
+  'i' x=2.8149998 y=0.0 adv=0.4983333
+  'o' x=3.3133333 y=0.0 adv=1.0416666
+Fill n12 RectF { x: 0.0, y: 1.0, w: 40.0, h: 3.0 } r=0.0 fg=c15 bg=c0
+Fill n13 RectF { x: 0.0, y: 1.0, w: 40.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n14 RectF { x: 0.0, y: 1.0, w: 12.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n15 RectF { x: 0.0, y: 1.0, w: 3.0966666, h: 1.0 } r=0.0 fg=c15 bg=c0
+Text n15 origin=(0.0,1.0) clip=RectF { x: 0.0, y: 1.0, w: 3.0966666, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=4
+  run face=1 size=16.0 line_height=1.0 baseline=0.8104 faces=[] clusters=[]
+  's' x=0.0 y=0.0 adv=0.7983333
+  'o' x=0.7983333 y=0.0 adv=1.0083333
+  'r' x=1.8066666 y=0.0 adv=0.6883333
+  't' x=2.495 y=0.0 adv=0.6016666
+Fill n16 RectF { x: 12.0, y: 1.0, w: 7.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n17 RectF { x: 14.693334, y: 1.0, w: 3.3066666, h: 1.0 } r=0.0 fg=c15 bg=c0
+Text n17 origin=(14.693334,1.0) clip=RectF { x: 14.693334, y: 1.0, w: 3.3066666, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=4
+  run face=1 size=16.0 line_height=1.0 baseline=0.8104 faces=[] clusters=[]
+  '1' x=0.0 y=0.0 adv=0.9533333
+  '2' x=0.9533333 y=0.0 adv=0.9533333
+  '.' x=1.9066666 y=0.0 adv=0.44666666
+  '4' x=2.3533332 y=0.0 adv=0.9533333
+Fill n18 RectF { x: 19.0, y: 1.0, w: 7.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n19 RectF { x: 21.693333, y: 1.0, w: 3.3066666, h: 1.0 } r=0.0 fg=c15 bg=c0
+Text n19 origin=(21.693333,1.0) clip=RectF { x: 21.693333, y: 1.0, w: 3.3066666, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=4
+  run face=1 size=16.0 line_height=1.0 baseline=0.8104 faces=[] clusters=[]
+  '1' x=0.0 y=0.0 adv=0.9533333
+  '0' x=0.9533333 y=0.0 adv=0.9533333
+  '.' x=1.9066666 y=0.0 adv=0.44666666
+  '1' x=2.3533332 y=0.0 adv=0.9533333
+Fill n20 RectF { x: 26.0, y: 1.0, w: 6.0, h: 1.0 } r=0.0 fg=#4ade80 bg=c0
+Fill n21 RectF { x: 27.693333, y: 1.0, w: 3.3066666, h: 1.0 } r=0.0 fg=#4ade80 bg=c0
+Text n21 origin=(27.693333,1.0) clip=RectF { x: 27.693333, y: 1.0, w: 3.3066666, h: 1.0 } fg=#4ade80 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=4
+  run face=1 size=16.0 line_height=1.0 baseline=0.8104 faces=[] clusters=[]
+  '0' x=0.0 y=0.0 adv=0.9533333
+  '.' x=0.9533333 y=0.0 adv=0.44666666
+  '8' x=1.4 y=0.0 adv=0.9533333
+  '1' x=2.3533332 y=0.0 adv=0.9533333
+Fill n22 RectF { x: 0.0, y: 2.0, w: 40.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n23 RectF { x: 0.0, y: 2.0, w: 12.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n24 RectF { x: 0.0, y: 2.0, w: 10.629999, h: 1.0 } r=0.0 fg=c15 bg=c0
+Text n24 origin=(0.0,2.0) clip=RectF { x: 0.0, y: 2.0, w: 10.629999, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=13
+  run face=1 size=16.0 line_height=1.0 baseline=0.8104 faces=[] clusters=[]
+  'j' x=0.0 y=0.0 adv=0.42999995
+  's' x=0.42999995 y=0.0 adv=0.7983333
+  'o' x=1.2283332 y=0.0 adv=1.0083333
+  'n' x=2.2366667 y=0.0 adv=1.0299999
+  '_' x=3.2666667 y=0.0 adv=0.74
+  't' x=4.0066667 y=0.0 adv=0.6016666
+  'o' x=4.608333 y=0.0 adv=1.0083333
+  'k' x=5.616667 y=0.0 adv=0.8899999
+  'e' x=6.5066667 y=0.0 adv=0.94
+  'n' x=7.4466662 y=0.0 adv=1.0299999
+  'i' x=8.476666 y=0.0 adv=0.42999995
+  'z' x=8.906666 y=0.0 adv=0.7833333
+  'e' x=9.689999 y=0.0 adv=0.94
+Fill n25 RectF { x: 12.0, y: 2.0, w: 7.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n26 RectF { x: 12.786667, y: 2.0, w: 5.2133336, h: 1.0 } r=0.0 fg=c15 bg=c0
+Text n26 origin=(12.786667,2.0) clip=RectF { x: 12.786667, y: 2.0, w: 5.2133336, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=6
+  run face=1 size=16.0 line_height=1.0 baseline=0.8104 faces=[] clusters=[]
+  '1' x=0.0 y=0.0 adv=0.9533333
+  '0' x=0.9533333 y=0.0 adv=0.9533333
+  '4' x=1.9066666 y=0.0 adv=0.9533333
+  '.' x=2.8600001 y=0.0 adv=0.44666666
+  '2' x=3.3066666 y=0.0 adv=0.9533333
+  '5' x=4.26 y=0.0 adv=0.9533333
+Fill n27 RectF { x: 19.0, y: 2.0, w: 7.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n28 RectF { x: 21.693333, y: 2.0, w: 3.3066666, h: 1.0 } r=0.0 fg=c15 bg=c0
+Text n28 origin=(21.693333,2.0) clip=RectF { x: 21.693333, y: 2.0, w: 3.3066666, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=4
+  run face=1 size=16.0 line_height=1.0 baseline=0.8104 faces=[] clusters=[]
+  '9' x=0.0 y=0.0 adv=0.9533333
+  '8' x=0.9533333 y=0.0 adv=0.9533333
+  '.' x=1.9066666 y=0.0 adv=0.44666666
+  '0' x=2.3533332 y=0.0 adv=0.9533333
+Fill n29 RectF { x: 26.0, y: 2.0, w: 6.0, h: 1.0 } r=0.0 fg=#4ade80 bg=c0
+Fill n30 RectF { x: 27.693333, y: 2.0, w: 3.3066666, h: 1.0 } r=0.0 fg=#4ade80 bg=c0
+Text n30 origin=(27.693333,2.0) clip=RectF { x: 27.693333, y: 2.0, w: 3.3066666, h: 1.0 } fg=#4ade80 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=4
+  run face=1 size=16.0 line_height=1.0 baseline=0.8104 faces=[] clusters=[]
+  '0' x=0.0 y=0.0 adv=0.9533333
+  '.' x=0.9533333 y=0.0 adv=0.44666666
+  '9' x=1.4 y=0.0 adv=0.9533333
+  '4' x=2.3533332 y=0.0 adv=0.9533333
+Fill n31 RectF { x: 0.0, y: 3.0, w: 40.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n32 RectF { x: 0.0, y: 3.0, w: 12.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n33 RectF { x: 0.0, y: 3.0, w: 6.113333, h: 1.0 } r=0.0 fg=c15 bg=c0
+Text n33 origin=(0.0,3.0) clip=RectF { x: 0.0, y: 3.0, w: 6.113333, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=6
+  run face=1 size=16.0 line_height=1.0 baseline=0.8104 faces=[] clusters=[]
+  'm' x=0.0 y=0.0 adv=1.5583333
+  'a' x=1.5583333 y=0.0 adv=0.93499994
+  't' x=2.4933333 y=0.0 adv=0.6016666
+  'm' x=3.095 y=0.0 adv=1.5583333
+  'u' x=4.653333 y=0.0 adv=1.0299999
+  'l' x=5.6833334 y=0.0 adv=0.42999995
+Fill n34 RectF { x: 12.0, y: 3.0, w: 7.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n35 RectF { x: 15.646667, y: 3.0, w: 2.3533332, h: 1.0 } r=0.0 fg=c15 bg=c0
+Text n35 origin=(15.646667,3.0) clip=RectF { x: 15.646667, y: 3.0, w: 2.3533332, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=3
+  run face=1 size=16.0 line_height=1.0 baseline=0.8104 faces=[] clusters=[]
+  '7' x=0.0 y=0.0 adv=0.9533333
+  '.' x=0.9533333 y=0.0 adv=0.44666666
+  '0' x=1.4 y=0.0 adv=0.9533333
+Fill n36 RectF { x: 19.0, y: 3.0, w: 7.0, h: 1.0 } r=0.0 fg=c15 bg=c0
+Fill n37 RectF { x: 22.646667, y: 3.0, w: 2.3533332, h: 1.0 } r=0.0 fg=c15 bg=c0
+Text n37 origin=(22.646667,3.0) clip=RectF { x: 22.646667, y: 3.0, w: 2.3533332, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=3
+  run face=1 size=16.0 line_height=1.0 baseline=0.8104 faces=[] clusters=[]
+  '9' x=0.0 y=0.0 adv=0.9533333
+  '.' x=0.9533333 y=0.0 adv=0.44666666
+  '9' x=1.4 y=0.0 adv=0.9533333
+Fill n38 RectF { x: 26.0, y: 3.0, w: 6.0, h: 1.0 } r=0.0 fg=#f87171 bg=c0
+Fill n39 RectF { x: 27.693333, y: 3.0, w: 3.3066666, h: 1.0 } r=0.0 fg=#f87171 bg=c0
+Text n39 origin=(27.693333,3.0) clip=RectF { x: 27.693333, y: 3.0, w: 3.3066666, h: 1.0 } fg=#f87171 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=4
+  run face=1 size=16.0 line_height=1.0 baseline=0.8104 faces=[] clusters=[]
+  '1' x=0.0 y=0.0 adv=0.9533333
+  '.' x=0.9533333 y=0.0 adv=0.44666666
+  '4' x=1.4 y=0.0 adv=0.9533333
+  '1' x=2.3533332 y=0.0 adv=0.9533333

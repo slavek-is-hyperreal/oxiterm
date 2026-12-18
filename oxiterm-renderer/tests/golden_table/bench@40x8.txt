@@ -1,0 +1,8 @@
+|Benchmark     A (ms) B (ms) Ratio|
+|sort            12.4   10.1  0.81|
+|json_tokenize 104.25   98.0  0.94|
+|matmul           7.0    9.9  1.41|
+||
+||
+||
+||

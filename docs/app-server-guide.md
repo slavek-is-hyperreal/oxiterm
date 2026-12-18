@@ -117,6 +117,17 @@ Content-Type: application/json
 
 ---
 
+### Table rows (`<table rows="key">`)
+
+A data-bound table (`docs/thtml-reference.md` §14) is fed by patching a list key. Each item is a row: a JSON object `{"id":"b-1042","class":"failed","cells":["b-1042","core",{"t":"FAIL","c":"fail","a":"r"}]}`, a JSON array of cells, or a tab-separated string. The patch limits apply (1000 items, 64 KiB per string; an object or array item arrives as its JSON text, a JSON string item as plain text). Send the whole list on every patch: rows whose item text is unchanged are not rebuilt, so a patch that adds a build at the top and changes one status costs one row. A click on a row with an `id` arrives at `/events` as the action `row-action:<id>` (or the `{id}` template). Row ids and classes are restricted to `[A-Za-z0-9_-]`.
+
+```python
+requests.post(f"{OXITERM}/sessions/{sid}/patch", headers=auth, json={"builds": [
+    {"id": "b-1042", "cells": ["b-1042", "core", {"t": "FAIL", "c": "fail"}, "3m 12s"]},
+    {"id": "b-1041", "cells": ["b-1041", "core", {"t": "ok", "c": "pass"}, "2m 59s"]},
+]})
+```
+
 ## 3. Python Implementation
 
 ### Flask (with Bearer auth + State Patching)

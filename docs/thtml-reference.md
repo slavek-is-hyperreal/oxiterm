@@ -29,7 +29,7 @@ Files must not contain elements specific to browser HTML, such as `<!DOCTYPE>`, 
 
 ## 2. Supported Tags
 
-OxiTerm supports nine tags (`<screen>` root plus 8 child tags). Using an unknown tag will cause a document parsing error.
+OxiTerm supports nine tags (`<screen>` root plus 8 child tags), plus the table tags `<table>`, `<tr>`, `<th>`, `<td>` (see §14). Using an unknown tag will cause a document parsing error.
 
 | Tag | Role | Children | Notes |
 |---|---|---|---|
@@ -42,6 +42,7 @@ OxiTerm supports nine tags (`<screen>` root plus 8 child tags). Using an unknown
 | `<video>` | Video player | None | Play video files smoothly in the background. Requires `ffmpeg` in the system. |
 | `<for>` | Loop template | One template child | Repeats its child once per element of a `List` state value named by the `each` attribute (see §4). |
 | `<diagram>` | Diagram renderer | None | Renders Mermaid flowcharts as character cell grids with `minimap`, `crop`, or `fit` modes (see §12). |
+| `<table>`, `<tr>`, `<th>`, `<td>` | Table | `<tr>` in `<table>`, `<th>`/`<td>` in `<tr>` | Rows and cells with columns that line up, per-cell classes and alignment, a data-bound form fed from a `List` state key, a sticky head row. Lowered to boxes and text by the parser; the whole of §14. |
 | `<canvas>` | Pixel drawing surface | None | A picture the page's OxiScript program draws (`host:canvas@1`). Parsed as an `<img>` with the reserved source `canvas:`. At most one per page (see §4b). |
 | `<script lang="oxs">` | Page script | None (source text or `src`) | Not a node: removed from the markup before parsing, never laid out or drawn. Runs an OxiScript program against the page's state (see §4c). |
 
@@ -90,6 +91,8 @@ The following attributes can be applied to any node type:
 | `<input>` | `bind-value` | State key in `StateManager` where the typed text is saved **in real-time** (on every keystroke). |
 | `<input>` | `type` | Input type. When set to `"password"`, each character is displayed as a mask glyph (`*`) in the terminal. The actual value stored under `bind-value` is always the raw text, never masked. |
 | `<for>` | `each` | Name of a `List` state key. The `<for>` node's single template child is cloned once per list item; the literal `{item}` inside the template's text is replaced with that item's value. The list re-expands reactively when the state changes. |
+| `<table>` | `rows`, `row-action`, `max-col` | Data binding and column cap, see §14. |
+| `<th>`, `<td>` | `align`, `width` | `align="left\|right\|center"`; `width` is a fixed column width in cells (§14). |
 | `<canvas>` | `width`, `height` | Size of the drawing surface in **pixels**, not cells (default 160 x 100, see §4b). The box in cells comes from `style` / TCSS. |
 | `<canvas>` | `alt` | Accessible label, and the text fallback `[canvas: alt]` on archaic levels (default `drawing`). |
 | `<script>` | `lang`, `src`, `caps`, `state-keys`, `http-hosts` | Page script, see §4c. `lang="oxs"` is required; give `src` or an inline body. |
@@ -481,3 +484,46 @@ The `<diagram>` tag renders Mermaid flowchart diagrams as character cell grids:
 OxiTerm ensures that input provided by THTML files and user interaction does not disrupt terminal output or lead to rendering errors:
 * **Styles (`style="..."`):** Any ANSI escape sequences are detected and stripped using regex. This prevents injection attacks with destructive terminal control codes.
 * **Action Attributes (`event-htmx`, `bind-state`, `bind-show`):** All control characters and symbols like brackets, quotes, and backslashes (`(`, `)`, `'`, `"`, `<`, `>`, `\`, `` ` ``) are removed. Only alphanumeric characters, spaces, equal signs, and URL-safe characters are allowed.
+
+---
+
+## 14. Tables (`<table>`)
+
+A table is `<table>` of `<tr>` of `<th>`/`<td>`. The parser lowers it to ordinary boxes and text, so every client (cells, SSH, archaic, GUI, local mode) draws the same thing and nothing changes on the wire. Design and limits: `docs/stages/U.Table/spec.md`.
+
+```html
+<style>
+.pass { color: #4ade80; }
+.fail { color: #ffffff; background-color: #b91c1c; }
+th { color: #94a3b8; }
+</style>
+<table>
+  <tr><th>target</th><th>add</th><th align="right">ms</th></tr>
+  <tr><td>avx2</td><td class="pass">PASS</td><td align="right">12.4</td></tr>
+  <tr><td>sse2</td><td class="fail">FAIL</td><td align="right">104.25</td></tr>
+</table>
+```
+
+**Structure.** Only `<tr>` inside `<table>`, only `<th>`/`<td>` inside `<tr>`. A cell holds text (or `<text>`/`<button>` children). `<thead>`, `<tbody>`, `<tfoot>`, `<caption>`, `<colgroup>`, `<col>`, a `<tr>` or cell outside its parent, a nested `<table>`, more than 64 cells in a row and more than 20,000 cells in a table are parse errors with a message. Leading rows made only of `<th>` are the head: they stay in place when the table scrolls.
+
+**Columns.** Column `n` is as wide as its widest cell (display width, wide characters count 2), at most `max-col` cells (table attribute, default 40, range 4..=200; a longer cell is cut with `~`, its full text stays in the accessibility tree). A `<th width="12">` or a TCSS `width` on a header cell fixes that column. When the columns do not fit the table `width` (or the viewport), the widest columns are narrowed to a common level, never below 4 cells, and their text is clipped to the cell. Give a table inside a padded box an explicit `width`. Cells have one column of right padding (the gap) and a `th` is bold; override with `td { padding-right: 2; }` and `th { font-weight: normal; }`.
+
+**Alignment and colour.** `align="right"` (or `center`) on a cell. Rules select `table`, `tr`, `th`, `td`, classes and ids like any node (a `box` rule does not touch table nodes). A cell class colours the whole cell: `color` goes to its text, `background-color` fills the cell. `tr:hover` works (the row is one box). Archaic levels A3 to A5 are monochrome (A1 has 256 colours, A2 16): keep the verdict in the text (`PASS`/`FAIL`), use colour for emphasis only.
+
+**Scrolling.** `height` and `overflow-y: scroll|auto` on the `<table>` scroll the body under a fixed head (wheel, touch, keys, scrollbar and `scroll-anchor: end` as in [U.Scroll](roadmap/oxiui.md#s-u-scroll)); without them the table grows with its rows.
+
+**Rows from state.** `<table rows="builds" row-action="open_build">` keeps its static rows (the head, fixed rows) and appends one row per item of the `List` state key `builds`, so an App Server fills it through `POST /sessions/{id}/patch` (limits: 100 keys, 64 KiB per string, 1000 items; array items arrive stringified, JSON strings as plain text, objects and arrays as JSON text). An item is one of:
+
+* a JSON object `{"id":"b-1042","class":"failed","cells":["b-1042","core",{"t":"FAIL","c":"fail","a":"r"},4]}`: `id` (clickable row), `class` (row), `cells` (a string, number, bool, null or `{"t":text,"c":class,"a":"l|r|c"}`);
+* a JSON array of cells (the same elements), no id, no class;
+* a plain string, cells separated by a tab character.
+
+An item that is none of these is shown as a one-cell row with its text. Generated cells take `align` from the head cell of their column. Rows whose item text is unchanged keep their nodes, so a patch that appends a build at the top and changes one status rebuilds one row. At most 1000 generated rows and 20,000 cells; the rest is replaced by a row `(+N rows not shown)`.
+
+**Row action.** `row-action="open_build"` makes every row with an `id` clickable and sends `open_build:<id>` to the App Server (an event-htmx action like any other); `row-action="set:selected={id}"` puts the id where `{id}` stands, and `{id}` is only allowed right after an `=`. The id is `[A-Za-z0-9_-]` up to 64 characters, so data can never choose the verb, a state key or a page; a row without a valid id is not clickable. Classes from data are `[A-Za-z0-9_-]`, at most 3 per cell, and only select rules the page itself defines. Cell text is plain text: control and bidirectional characters are replaced or dropped.
+
+**Accessibility.** The tree gets `table`, `row`, `columnheader` and `cell` roles (ARIA mirror frames keep version 1; a clickable row stays a `row` with `"action": true`); `--a11y` prints one line per row with ` | ` between cells.
+
+**Not supported:** column or row spans, captions, sorting, horizontal scrolling, a sticky first column, nested tables. Send rows in the order wanted.
+
+Example page: `examples/demos/table.thtml` (build list, PASS/FAIL matrix, benchmark comparison).
