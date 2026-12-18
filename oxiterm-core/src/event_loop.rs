@@ -1507,6 +1507,9 @@ impl EventLoop {
             for id in &freed_all {
                 self.animation_controller.forget_node(*id);
             }
+            // A numbered A5 menu printed before this point may name a freed row whose id now belongs
+            // to another element (BA-UT-04).
+            self.teletype.forget_nodes(&freed_all);
             self.rebuild_parent_map();
             self.rebuild_focusable_nodes();
         }
@@ -2570,7 +2573,7 @@ impl EventLoop {
                 };
                 // The menu on paper may be older than the page (a navigation inside the print
                 // gap reuses NodeIds): refuse a number whose menu is not of the current page.
-                if self.teletype.printed_gen != self.page_gen || !self.focusable_nodes.contains(&choice.id) {
+                if self.teletype.printed_gen != self.page_gen || self.teletype.is_stale(choice.id) || !self.focusable_nodes.contains(&choice.id) {
                     self.teletype.force_reprint();
                     let _ = self.frame_sink.send_teletype(b"The page has changed; printing it again.\r\n");
                     self.teletype_solicited = true;
@@ -2607,7 +2610,7 @@ impl EventLoop {
                     self.teletype_solicited = true;
                     return EventOutcome::Handled { needs_render: true };
                 };
-                if self.teletype.printed_gen != self.page_gen || !self.focusable_nodes.contains(&id) {
+                if self.teletype.printed_gen != self.page_gen || self.teletype.is_stale(id) || !self.focusable_nodes.contains(&id) {
                     self.teletype.force_reprint();
                     let _ = self.frame_sink.send_teletype(b"The page has changed; printing it again.\r\n");
                     self.teletype_solicited = true;
@@ -6605,6 +6608,71 @@ mod tests {
         bad_actor_key(&mut el, '\r', 701);
         el.tick(crate::clock::MonoTime::from_millis(750));
         assert!(session.state.read().get("deleted").is_none(), "`1` from page A's menu activated page B's button");
+    }
+
+    /// BA-UT-04 (U.Table): a table patch frees the rows it replaces and the arena hands their ids
+    /// to the next rows it builds (a row of the same shape gets the very same ids). Inside the
+    /// print gap the paper still shows the old menu, the id is still focusable, so the number
+    /// the user typed for record `b-1` activated record `b-evil`.
+    #[test]
+    fn bad_actor_a5_stale_number_after_a_table_row_is_replaced() {
+        let src = r#"<box style="flex-direction: column; width: 60; height: 8;"><table rows="builds" row-action="set:picked={id}"><tr><th>id</th></tr></table></box>"#;
+        let (mut el, session, out) = a5_loop(src);
+        let push = |el: &mut EventLoop, id: &str, at: u64| {
+            let p = serde_json::json!({ "builds": [{ "id": id, "cells": [id] }] });
+            el.handle_event(InputEvent::PushPatch(oxiterm_proto::input::AppPatch(p)), crate::clock::MonoTime::from_millis(at));
+        };
+        push(&mut el, "b-1", 3000);
+        el.needs_render = true;
+        el.tick(crate::clock::MonoTime::from_millis(3100));
+        assert!(take(&out).contains("b-1"), "precondition: the row of b-1 is on paper");
+        // Two pushes inside the print gap: b-1 leaves (its ids are freed), b-evil arrives (it takes them).
+        push(&mut el, "b-2", 3200);
+        push(&mut el, "b-evil", 3300);
+        el.needs_render = true;
+        el.tick(crate::clock::MonoTime::from_millis(3400));
+        assert!(!take(&out).contains("b-evil"), "precondition: b-evil not printed yet");
+        bad_actor_key(&mut el, '1', 3500);
+        bad_actor_key(&mut el, '\r', 3501);
+        el.tick(crate::clock::MonoTime::from_millis(3550));
+        assert_ne!(
+            session.state.read().get("picked").map(|v| v.to_string()).as_deref(),
+            Some("b-evil"),
+            "`1` from the menu on paper (b-1) activated b-evil through a reused node id"
+        );
+    }
+
+    /// BA-UT-04, the other side: a live table patched faster than the print gap must not lock the
+    /// user out of the rest of the menu. Only the choices whose row was freed are refused.
+    #[test]
+    fn bad_actor_a5_live_table_leaves_other_choices_usable() {
+        let src = r#"<box style="flex-direction: column; width: 60; height: 8;"><button event-htmx="inc:clicks">Add one</button><table rows="builds" row-action="set:picked={id}"><tr><th>id</th></tr></table></box>"#;
+        let (mut el, session, out) = a5_loop(src);
+        let push = |el: &mut EventLoop, id: &str, at: u64| {
+            let p = serde_json::json!({ "builds": [{ "id": id, "cells": [id] }] });
+            el.handle_event(InputEvent::PushPatch(oxiterm_proto::input::AppPatch(p)), crate::clock::MonoTime::from_millis(at));
+        };
+        push(&mut el, "b-0", 3000);
+        el.needs_render = true;
+        el.tick(crate::clock::MonoTime::from_millis(3050));
+        let paper = take(&out);
+        assert!(paper.contains("Add one") && paper.contains("b-0"), "{paper}");
+        // The table changes every 100 ms; the button (choice 1) is not a table row.
+        for i in 1..5u64 {
+            push(&mut el, &format!("b-{i}"), 3050 + i * 100);
+            el.tick(crate::clock::MonoTime::from_millis(3060 + i * 100));
+        }
+        bad_actor_key(&mut el, '1', 3600);
+        bad_actor_key(&mut el, '\r', 3601);
+        el.tick(crate::clock::MonoTime::from_millis(3650));
+        assert_eq!(session.state.read().get("clicks").map(|v| v.to_string()).as_deref(), Some("1"), "the button stayed usable");
+        // The keystroke reprinted the page: choice 2 is now the row on paper, and only that row.
+        let paper = take(&out);
+        bad_actor_key(&mut el, '2', 3700);
+        bad_actor_key(&mut el, '\r', 3701);
+        el.tick(crate::clock::MonoTime::from_millis(3750));
+        let picked = session.state.read().get("picked").map(|v| v.to_string()).unwrap_or_default();
+        assert!(picked.is_empty() || paper.contains(&picked), "choice 2 activated {picked:?}, which is not on paper: {paper}");
     }
 
     /// Sink that accepts the first print and drops every later one (output backpressure).
