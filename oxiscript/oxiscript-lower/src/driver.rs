@@ -75,9 +75,8 @@ pub struct Options {
     pub flags: LowerFlags,
     /// Record the IR origins of the emitted code in `CompileOutput::ir_origins` (8.IR2 S6; off by default, one more pass).
     pub record_origins: bool,
-    /// The small-function inliner (stage 8.Perf.2e, `opt_level >= 1`); the default is
-    /// [`InlineOptions::DEFAULT`](ir::inline::InlineOptions::DEFAULT), or what the environment variable `OXI_INLINE` says
-    /// (`0` = off, `N` = callees of up to `N` instructions).
+    /// The small-function inliner (stage 8.Perf.2e, `opt_level >= 1`); **off** by default; `OXI_INLINE=N` switches it on
+    /// for callees of up to `N` instructions (`16` = [`InlineOptions::DEFAULT`](ir::inline::InlineOptions::DEFAULT)).
     pub inline: ir::inline::InlineOptions,
 }
 

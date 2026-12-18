@@ -60,7 +60,7 @@ use crate::type_graph::TypeGraph;
 use crate::types::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Default size threshold (instructions of the callee), decided by the sweep in `docs/stages/8.Perf/perf2e.md`.
+/// Size threshold of [`InlineOptions::DEFAULT`] (instructions of the callee), decided by the sweep in `docs/stages/8.Perf/perf2e.md`.
 pub const DEFAULT_MAX_OPS: usize = 16;
 
 /// Switches of the inliner.
@@ -101,12 +101,13 @@ impl InlineOptions {
         self.max_ops > 0
     }
 
-    /// The default, or what the environment variable `OXI_INLINE` says: `0` = off, `N` = callees up to `N` instructions.
+    /// What the compiler uses: **off** unless the environment variable `OXI_INLINE=N` asks for callees up to `N`
+    /// instructions (`OXI_INLINE=16` is [`InlineOptions::DEFAULT`]). The tuned configuration stays out of the default
+    /// because it did not pay off in wall time (`docs/stages/8.Perf/perf2e.md`, decision rule of D-67).
     pub fn from_env() -> InlineOptions {
         let mut o = match std::env::var("OXI_INLINE").ok().and_then(|v| v.parse::<usize>().ok()) {
-            Some(0) => return InlineOptions::OFF,
-            Some(n) => InlineOptions { max_ops: n, ..InlineOptions::DEFAULT },
-            None => InlineOptions::DEFAULT,
+            Some(n) if n > 0 => InlineOptions { max_ops: n, ..InlineOptions::DEFAULT },
+            _ => return InlineOptions::OFF,
         };
         o.multi_block = std::env::var("OXI_INLINE_MULTI").is_ok_and(|v| v == "1");
         match std::env::var("OXI_INLINE_SITES").as_deref() {
@@ -121,7 +122,7 @@ impl InlineOptions {
 
 impl Default for InlineOptions {
     fn default() -> Self {
-        InlineOptions::DEFAULT
+        InlineOptions::OFF
     }
 }
 
