@@ -97,7 +97,7 @@ Release build, the remote 6-core build host, fake clock, 80 x 60 cells, whole `p
 | 30 x 2 bars (34 rows), first patch | 190 us |
 | one value changed | 159 us |
 
-These are far below one frame because a chart paints a few hundred cells and owns no nodes.
+Render only (one frame, parse excluded, `oxiterm-renderer/tests/chart.rs`): 300-point line 51 us (cell mode) / 36 us (GUI); 30 x 2 bars 58 us / 34 us. These are far below one frame because a chart paints a few hundred cells and owns no nodes. The patch numbers are small partly because the fake clock does no waiting; they bound the CPU work, not the wall time of a real session.
 
 ## 9. Not in this stage
 

@@ -511,3 +511,30 @@ fn the_demo_page_renders_in_every_mode_and_level() {
     let (list, _, _) = dl_dump::render(DEMO, RenderMode::Gui, 80, 120);
     assert!(list.items.iter().any(|i| matches!(i, DisplayItem::Fill { fg, bg, .. } if fg == bg && matches!(fg, AnsiColor::TrueColor(..)))));
 }
+
+/// Prints the cost of one cell-mode and one GUI frame (parse excluded) of the two worst-case charts of the
+/// stage; run with `--release -- --nocapture` for the numbers in the spec. The assertion only guards a runaway.
+#[test]
+fn render_cost_of_300_points_and_30_by_2_bars() {
+    let pts: Vec<String> = (0..300).map(|i| format!("{:.1}", 20.0 + f64::from(i % 17) * 1.5)).collect();
+    let line = page(&format!(r#"<chart type="line" values="{}" style="height: 12; width: 76;"/>"#, pts.join(",")));
+    let bars = page(&thirty_by_two());
+    for (label, src, h) in [("300-point line", line, 14u16), ("30x2 bars", bars, 36u16)] {
+        for mode in [RenderMode::Tui, RenderMode::Gui] {
+            let mut doc = THTMLParser::parse_with_mode(&src, mode).unwrap();
+            let mut engine = LayoutEngine::with_mode(mode);
+            engine.set_viewport_rows(h);
+            let layout = engine.compute(&mut doc, 80, 0, None).unwrap();
+            let profile = TerminalProfile { is_web: true, ..Default::default() };
+            let n = 200;
+            let t = std::time::Instant::now();
+            for _ in 0..n {
+                let mut buf = CellBuffer::new(80, h);
+                Renderer::render_frame_mode(&doc, &layout, &mut buf, &profile, None, None, 0, mode);
+            }
+            let per = t.elapsed() / n;
+            eprintln!("U.Chart {label}, {mode:?}: {per:?} per frame (render only)");
+            assert!(per.as_millis() < 100);
+        }
+    }
+}
