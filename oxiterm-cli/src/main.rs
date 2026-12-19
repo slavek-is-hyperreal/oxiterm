@@ -34,7 +34,9 @@ enum Commands {
         /// Listen address
         #[arg(long, default_value = "0.0.0.0")]
         host: String,
-        /// Disable authentication (for development)
+        /// Disable SSH authentication (for development): any client logs in with no
+        /// credentials (OpenSSH shows no password prompt; any password or key is also accepted).
+        /// Never use it on a reachable host.
         #[arg(long)]
         no_auth: bool,
         /// Web port to listen on

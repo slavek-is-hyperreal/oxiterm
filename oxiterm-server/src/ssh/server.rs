@@ -93,6 +93,18 @@ impl Handler for OxiServer {
         }
     }
 
+    /// The SSH `none` method: accepted only in `--no-auth` mode, so OpenSSH logs in without
+    /// a password prompt. In normal mode `none` stays rejected (and is not even advertised,
+    /// see `ssh::auth_methods`).
+    async fn auth_none(&mut self, user: &str) -> Result<server::Auth, Self::Error> {
+        if self.config.server.no_auth {
+            warn!("NO-AUTH MODE: accepting user {user} without credentials");
+            *self.authenticated_user.lock() = Some(user.to_string());
+            return Ok(server::Auth::Accept);
+        }
+        Ok(server::Auth::reject())
+    }
+
     async fn auth_password(&mut self, _user: &str, password: &str) -> Result<russh::server::Auth, Self::Error> {
         if self.config.server.no_auth {
             warn!("╔══════════════════════════════════════════════════╗");
