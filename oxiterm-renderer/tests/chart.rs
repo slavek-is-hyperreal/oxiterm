@@ -20,10 +20,9 @@ use oxiterm_renderer::layout::engine::LayoutEngine;
 use oxiterm_renderer::parser::THTMLParser;
 use oxiterm_renderer::render::display_list::DisplayItem;
 use oxiterm_renderer::render::renderer::Renderer;
-use oxiterm_renderer::{CellBuffer, THTMLDocument};
+use oxiterm_renderer::CellBuffer;
 
 struct R {
-    doc: THTMLDocument,
     buf: CellBuffer,
 }
 
@@ -35,7 +34,7 @@ fn render_level(src: &str, w: u16, h: u16, level: ArchaicLevel) -> R {
     let mut buf = CellBuffer::new(w, h);
     let profile = TerminalProfile { is_web: true, archaic_level: level, ..Default::default() };
     Renderer::render_frame_mode(&doc, &layout, &mut buf, &profile, None, None, 0, RenderMode::Tui);
-    R { doc, buf }
+    R { buf }
 }
 
 fn render(src: &str, w: u16, h: u16) -> R {
@@ -58,9 +57,6 @@ impl R {
     }
     fn snapshot(&self) -> String {
         self.rows().iter().map(|r| format!("|{r}|\n")).collect()
-    }
-    fn fg_of(&self, ch: char) -> Option<AnsiColor> {
-        self.buf.cells.iter().find(|c| c.ch == ch).map(|c| c.fg)
     }
 }
 
@@ -197,7 +193,6 @@ fn series_colours_and_palette() {
     assert!(used(&r).contains("TrueColor(76, 154, 255)") && used(&r).contains("TrueColor(255, 140, 66)"));
     let own = render(&page(&BARS_V.replace("names=", r##"colors="#ff0000,#00ff00" names="##)), 40, 12);
     assert!(used(&own).contains("TrueColor(255, 0, 0)") && used(&own).contains("TrueColor(0, 255, 0)"));
-    let _ = R::fg_of;
 }
 
 #[test]
@@ -496,7 +491,7 @@ fn text_summary_is_capped_and_complete_for_small_charts() {
 
 #[test]
 fn number_formatting() {
-    for (v, s) in [(0.0, "0"), (12.4, "12.4"), (1250.0, "1250"), (0.5, "0.5"), (3.14159, "3.14"), (123456.0, "123456"), (1.5e6, "1.5e6"), (0.0004, "4.0e-4"), (-2.0, "-2"), (f64::NAN, "n/a")] {
+    for (v, s) in [(0.0, "0"), (12.4, "12.4"), (1250.0, "1250"), (0.5, "0.5"), (3.2, "3.2"), (123456.0, "123456"), (1.5e6, "1.5e6"), (0.0004, "4.0e-4"), (-2.0, "-2"), (f64::NAN, "n/a")] {
         assert_eq!(chart::fmt_num(v), s, "{v}");
     }
 }

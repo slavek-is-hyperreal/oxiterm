@@ -14,8 +14,8 @@ use oxiterm_core::loop_io::{LoopHandles, LoopHost, MemoryQueue};
 use oxiterm_core::page_source::{MemPageSource, PageError, PageRef, PageSource};
 use oxiterm_core::session_state::{PtyDimensions, SessionState};
 use oxiterm_proto::dom::{ChartKind, NodeId};
-use oxiterm_proto::input::{AppPatch, InputEvent, MouseAction, MouseButton, MouseInput};
-use oxiterm_proto::style::{AnsiColor, RenderMode};
+use oxiterm_proto::input::{AppPatch, InputEvent};
+use oxiterm_proto::style::RenderMode;
 use oxiterm_renderer::{CellBuffer, FrameSink, THTMLDocument};
 use parking_lot::Mutex;
 
@@ -57,6 +57,7 @@ impl PageSource for Src {
     }
 }
 
+#[allow(dead_code)]
 struct Rig {
     el: EventLoop,
     session: Arc<SessionState>,
