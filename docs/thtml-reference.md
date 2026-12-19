@@ -90,7 +90,7 @@ The following attributes can be applied to any node type:
 | `<input>` | `name` | Machine name of the input field, used as a label in the Accessibility Tree. |
 | `<input>` | `bind-value` | State key in `StateManager` where the typed text is saved **in real-time** (on every keystroke). |
 | `<input>` | `type` | Input type. When set to `"password"`, each character is displayed as a mask glyph (`*`) in the terminal. The actual value stored under `bind-value` is always the raw text, never masked. |
-| `<for>` | `each` | Name of a `List` state key. The `<for>` node's single template child is cloned once per list item; the literal `{item}` inside the template's text is replaced with that item's value. The list re-expands reactively when the state changes. |
+| `<for>` | `each` | Name of a `List` state key. The `<for>` node's single template child is cloned once per list item; the literal `{item}` inside the template's text is replaced with that item's value. The list re-expands reactively when the state changes. The template itself is never drawn (an absent or empty list shows nothing), and the generated items stack in a column by default; a `for { flex-direction: row; }` rule makes them a row. |
 | `<table>` | `rows`, `row-action`, `max-col` | Data binding and column cap, see §14. |
 | `<th>`, `<td>` | `align`, `width` | `align="left\|right\|center"`; `width` is a fixed column width in cells (§14). |
 | `<canvas>` | `width`, `height` | Size of the drawing surface in **pixels**, not cells (default 160 x 100, see §4b). The box in cells comes from `style` / TCSS. |

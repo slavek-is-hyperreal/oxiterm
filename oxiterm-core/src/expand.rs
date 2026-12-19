@@ -30,10 +30,9 @@ pub fn expand_for_node(
         validate_template_node(doc, tmpl_id)?;
     }
 
-    {
-        let node = doc.arena.get_mut(for_node_id).unwrap();
-        node.children.truncate(template_ids.len());
-    }
+    // The template lives only in `cache` (detached from the tree): left among the children it
+    // would be laid out and drawn as a literal `{item}` before the first generated item.
+    doc.arena.get_mut(for_node_id).unwrap().children.clear();
 
     for item in list {
         for &tmpl_id in &template_ids {
@@ -406,13 +405,13 @@ mod tests {
         expand_for_node(&mut doc, for_id, &list, &mut cache).unwrap();
         
         let node = doc.arena.get(for_id).unwrap();
-        assert_eq!(node.children.len(), 3); 
-        assert_eq!(node.children[0], tmpl_id);
+        assert_eq!(node.children.len(), 2, "the template is not a child any more");
+        assert!(!node.children.contains(&tmpl_id));
         
-        let val_a = doc.arena.get(node.children[1]).unwrap();
+        let val_a = doc.arena.get(node.children[0]).unwrap();
         assert_eq!(val_a.text.as_deref(), Some("Value: A"));
         
-        let val_b = doc.arena.get(node.children[2]).unwrap();
+        let val_b = doc.arena.get(node.children[1]).unwrap();
         assert_eq!(val_b.text.as_deref(), Some("Value: B"));
     }
 
@@ -437,18 +436,37 @@ mod tests {
         expand_for_node(&mut doc, for_id, &list1, &mut cache).unwrap();
         {
             let node = doc.arena.get(for_id).unwrap();
-            assert_eq!(node.children.len(), 4);
+            assert_eq!(node.children.len(), 3);
         }
         
         let list2 = vec!["D".to_string()];
         expand_for_node(&mut doc, for_id, &list2, &mut cache).unwrap();
         {
             let node = doc.arena.get(for_id).unwrap();
-            assert_eq!(node.children.len(), 2);
-            assert_eq!(node.children[0], tmpl_id);
-            let val_d = doc.arena.get(node.children[1]).unwrap();
+            assert_eq!(node.children.len(), 1);
+            let val_d = doc.arena.get(node.children[0]).unwrap();
             assert_eq!(val_d.text.as_deref(), Some("Value: D"));
         }
+    }
+
+    #[test]
+    #[test]
+    fn expand_with_empty_list_leaves_no_children() {
+        let mut doc = THTMLDocument::new();
+        let mut for_node = Node::new(NodeTag::For);
+        for_node.attrs.each = Some("items".to_string());
+        let mut tmpl_node = Node::new(NodeTag::Text);
+        tmpl_node.text = Some("{item}".to_string());
+        let tmpl_id = doc.arena.alloc(tmpl_node);
+        for_node.children.push(tmpl_id);
+        let for_id = doc.arena.alloc(for_node);
+        doc.root = for_id;
+        let mut cache = HashMap::new();
+        expand_for_node(&mut doc, for_id, &[], &mut cache).unwrap();
+        assert!(doc.arena.get(for_id).unwrap().children.is_empty());
+        // the template is still known: a later fill works
+        expand_for_node(&mut doc, for_id, &["A".to_string()], &mut cache).unwrap();
+        assert_eq!(doc.arena.get(for_id).unwrap().children.len(), 1);
     }
 
     #[test]

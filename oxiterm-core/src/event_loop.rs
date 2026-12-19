@@ -4055,8 +4055,8 @@ mod tests {
         event_loop.expand_all_for_nodes();
         {
             let node = event_loop.doc.arena.get(for_id).unwrap();
-            assert_eq!(node.children.len(), 2);
-            assert_eq!(event_loop.doc.arena.get(node.children[1]).unwrap().text.as_deref(), Some("A"));
+            assert_eq!(node.children.len(), 1);
+            assert_eq!(event_loop.doc.arena.get(node.children[0]).unwrap().text.as_deref(), Some("A"));
         }
 
         event_loop.handle_htmx_target(for_id, "append:items=B");
@@ -4064,9 +4064,9 @@ mod tests {
 
         {
             let node = event_loop.doc.arena.get(for_id).unwrap();
-            assert_eq!(node.children.len(), 3);
-            assert_eq!(event_loop.doc.arena.get(node.children[1]).unwrap().text.as_deref(), Some("A"));
-            assert_eq!(event_loop.doc.arena.get(node.children[2]).unwrap().text.as_deref(), Some("B"));
+            assert_eq!(node.children.len(), 2);
+            assert_eq!(event_loop.doc.arena.get(node.children[0]).unwrap().text.as_deref(), Some("A"));
+            assert_eq!(event_loop.doc.arena.get(node.children[1]).unwrap().text.as_deref(), Some("B"));
         }
     }
 
