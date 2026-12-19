@@ -15,6 +15,7 @@ pub mod diagram;
 pub mod text;
 pub mod font;
 pub mod table;
+pub mod chart;
 
 pub use arena::NodeArena;
 pub use document::{ScriptTag, THTMLDocument};

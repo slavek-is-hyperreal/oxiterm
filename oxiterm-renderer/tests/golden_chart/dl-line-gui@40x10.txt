@@ -1,0 +1,76 @@
+Fill n0 RectF { x: 0.0, y: 0.0, w: 40.0, h: 10.0 } r=0.0 fg=c15 bg=c0
+Fill n0 RectF { x: 0.0, y: 0.0, w: 40.0, h: 10.0 } r=0.0 fg=c15 bg=c0
+Fill n1 RectF { x: 0.0, y: 0.0, w: 40.0, h: 10.0 } r=0.0 fg=c15 bg=c0
+Fill n2 RectF { x: 0.0, y: 0.0, w: 40.0, h: 10.0 } r=0.0 fg=c15 bg=c0
+Text n2 origin=(2.0,0.0) clip=RectF { x: 2.0, y: 0.0, w: 1.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=1
+  '│' x=0.0 y=0.0 adv=1.0
+Text n2 origin=(2.0,1.0) clip=RectF { x: 2.0, y: 1.0, w: 1.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=1
+  '│' x=0.0 y=0.0 adv=1.0
+Text n2 origin=(2.0,2.0) clip=RectF { x: 2.0, y: 2.0, w: 1.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=1
+  '│' x=0.0 y=0.0 adv=1.0
+Text n2 origin=(2.0,3.0) clip=RectF { x: 2.0, y: 3.0, w: 1.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=1
+  '│' x=0.0 y=0.0 adv=1.0
+Text n2 origin=(2.0,4.0) clip=RectF { x: 2.0, y: 4.0, w: 1.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=1
+  '│' x=0.0 y=0.0 adv=1.0
+Text n2 origin=(2.0,5.0) clip=RectF { x: 2.0, y: 5.0, w: 1.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=1
+  '│' x=0.0 y=0.0 adv=1.0
+Text n2 origin=(2.0,6.0) clip=RectF { x: 2.0, y: 6.0, w: 1.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=1
+  '│' x=0.0 y=0.0 adv=1.0
+Text n2 origin=(2.0,7.0) clip=RectF { x: 2.0, y: 7.0, w: 1.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=1
+  '│' x=0.0 y=0.0 adv=1.0
+Text n2 origin=(0.0,0.0) clip=RectF { x: 0.0, y: 0.0, w: 2.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=2
+  '9' x=0.0 y=0.0 adv=1.0
+  's' x=1.0 y=0.0 adv=1.0
+Text n2 origin=(0.0,4.0) clip=RectF { x: 0.0, y: 4.0, w: 2.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=2
+  '6' x=0.0 y=0.0 adv=1.0
+  's' x=1.0 y=0.0 adv=1.0
+Text n2 origin=(0.0,7.0) clip=RectF { x: 0.0, y: 7.0, w: 2.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=2
+  '3' x=0.0 y=0.0 adv=1.0
+  's' x=1.0 y=0.0 adv=1.0
+Text n2 origin=(2.0,8.0) clip=RectF { x: 2.0, y: 8.0, w: 1.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=1
+  '└' x=0.0 y=0.0 adv=1.0
+Text n2 origin=(3.0,8.0) clip=RectF { x: 3.0, y: 8.0, w: 37.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=37
+  '─' x=0.0 y=0.0 adv=1.0
+  '─' x=1.0 y=0.0 adv=1.0
+  '─' x=2.0 y=0.0 adv=1.0
+  '─' x=3.0 y=0.0 adv=1.0
+  '─' x=4.0 y=0.0 adv=1.0
+  '─' x=5.0 y=0.0 adv=1.0
+  '─' x=6.0 y=0.0 adv=1.0
+  '─' x=7.0 y=0.0 adv=1.0
+  '─' x=8.0 y=0.0 adv=1.0
+  '─' x=9.0 y=0.0 adv=1.0
+  '─' x=10.0 y=0.0 adv=1.0
+  '─' x=11.0 y=0.0 adv=1.0
+  '─' x=12.0 y=0.0 adv=1.0
+  '─' x=13.0 y=0.0 adv=1.0
+  '─' x=14.0 y=0.0 adv=1.0
+  '─' x=15.0 y=0.0 adv=1.0
+  '─' x=16.0 y=0.0 adv=1.0
+  '─' x=17.0 y=0.0 adv=1.0
+  '─' x=18.0 y=0.0 adv=1.0
+  '─' x=19.0 y=0.0 adv=1.0
+  '─' x=20.0 y=0.0 adv=1.0
+  '─' x=21.0 y=0.0 adv=1.0
+  '─' x=22.0 y=0.0 adv=1.0
+  '─' x=23.0 y=0.0 adv=1.0
+  '─' x=24.0 y=0.0 adv=1.0
+  '─' x=25.0 y=0.0 adv=1.0
+  '─' x=26.0 y=0.0 adv=1.0
+  '─' x=27.0 y=0.0 adv=1.0
+  '─' x=28.0 y=0.0 adv=1.0
+  '─' x=29.0 y=0.0 adv=1.0
+  '─' x=30.0 y=0.0 adv=1.0
+  '─' x=31.0 y=0.0 adv=1.0
+  '─' x=32.0 y=0.0 adv=1.0
+  '─' x=33.0 y=0.0 adv=1.0
+  '─' x=34.0 y=0.0 adv=1.0
+  '─' x=35.0 y=0.0 adv=1.0
+  '─' x=36.0 y=0.0 adv=1.0
+Text n2 origin=(3.0,9.0) clip=RectF { x: 3.0, y: 9.0, w: 2.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=2
+  'b' x=0.0 y=0.0 adv=1.0
+  '1' x=1.0 y=0.0 adv=1.0
+Text n2 origin=(38.0,9.0) clip=RectF { x: 38.0, y: 9.0, w: 2.0, h: 1.0 } fg=c15 bg=c0 mods=Modifiers { bold: false, underline: false, italic: false } glyphs=2
+  'b' x=0.0 y=0.0 adv=1.0
+  '8' x=1.0 y=0.0 adv=1.0
+Path { node: NodeId(2), cmds: [MoveTo(PointF { x: 3.0, y: 8.0 }), LineTo(PointF { x: 8.285715, y: 6.6666665 }), LineTo(PointF { x: 13.571429, y: 7.3333335 }), LineTo(PointF { x: 18.857143, y: 0.0 }), LineTo(PointF { x: 24.142859, y: 6.6666665 }), LineTo(PointF { x: 29.428572, y: 6.4 }), LineTo(PointF { x: 34.714287, y: 6.9333334 }), LineTo(PointF { x: 40.0, y: 5.333333 })], fill: None, stroke: Some((TrueColor(76, 154, 255), 0.25)) }

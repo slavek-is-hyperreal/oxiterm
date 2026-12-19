@@ -61,6 +61,8 @@ pub fn build_a11y_tree(doc: &THTMLDocument) -> Vec<A11yNode> {
 
 fn build_a11y_node(doc: &THTMLDocument, id: NodeId, node: &oxiterm_proto::dom::Node) -> Option<A11yNode> {
     let role = match node.tag {
+        // U.Chart: a picture whose name is the numbers it shows
+        NodeTag::Box if node.attrs.chart.is_some() => AtSpRole::Image,
         NodeTag::Box => match node.attrs.table_role {
             Some(oxiterm_proto::dom::TableRole::Table) => AtSpRole::Table,
             Some(oxiterm_proto::dom::TableRole::Row) => AtSpRole::Row,
@@ -84,6 +86,10 @@ fn build_a11y_node(doc: &THTMLDocument, id: NodeId, node: &oxiterm_proto::dom::N
 
     if let Some(ref text) = node.text {
         label = text.clone();
+    }
+
+    if let Some(spec) = node.attrs.chart.as_deref() {
+        label = oxiterm_renderer::chart::text_summary(spec, node.attrs.alt.as_deref());
     }
 
     match node.tag {
@@ -554,6 +560,16 @@ fn fallback_recursive(doc: &THTMLDocument, node_id: NodeId, out: &mut String) {
                     .collect();
                 out.push_str(&cells.join(" | "));
                 out.push('\n');
+                return;
+            }
+            NodeTag::Box if node.attrs.chart.is_some() => {
+                // U.Chart: the numbers, one per line
+                if let Some(spec) = node.attrs.chart.as_deref() {
+                    for l in oxiterm_renderer::chart::text_lines(spec, node.attrs.alt.as_deref()) {
+                        out.push_str(&l);
+                        out.push('\n');
+                    }
+                }
                 return;
             }
             NodeTag::Box => {}

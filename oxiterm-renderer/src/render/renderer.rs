@@ -363,7 +363,11 @@ impl Renderer {
                     app_base_dir,
                 );
             }
-            _ => {}
+            _ => {
+                if let Some(spec) = node.attrs.chart.as_deref() {
+                    crate::chart::paint_cells(spec, node.attrs.alt.as_deref(), content_x, content_y, content_w, content_h, buffer, profile.archaic_level);
+                }
+            }
         }
     }
 

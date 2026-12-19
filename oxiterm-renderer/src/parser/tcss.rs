@@ -882,6 +882,16 @@ pub fn parse_font_style(value: &str) -> Option<bool> {
     }
 }
 
+/// Like [`parse_color`] but `None` for anything that is not a colour (used for attributes, where a
+/// typo must be an error and not "no colour").
+pub(crate) fn parse_color_strict(value: &str) -> Option<AnsiColor> {
+    let v = value.trim().to_lowercase();
+    let known = matches!(v.as_str(), "black" | "red" | "green" | "yellow" | "blue" | "magenta" | "cyan" | "white")
+        || (v.len() == 7 && v.starts_with('#') && v.bytes().skip(1).all(|c| c.is_ascii_hexdigit()))
+        || v.parse::<u8>().is_ok();
+    known.then(|| parse_color(&v))
+}
+
 fn parse_color(value: &str) -> AnsiColor {
     let value = value.to_lowercase();
     let value = value.trim();
@@ -1082,6 +1092,7 @@ pub(crate) fn resolve_node_style(node: &oxiterm_proto::dom::Node, active: &[&(Se
     {
         let tag_name = match node.attrs.table_role {
             Some(role) => role.tag_name(),
+            None if node.attrs.chart.is_some() => "chart",
             None => match node.tag {
             oxiterm_proto::dom::NodeTag::Screen => "screen",
             oxiterm_proto::dom::NodeTag::Box => "box",

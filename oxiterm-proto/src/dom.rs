@@ -120,6 +120,127 @@ pub struct NodeAttributes {
     /// U.Table: `max-col` of a `<table>`: the widest a column may be, in cells.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_col: Option<u16>,
+    /// U.Chart: the model of a `<chart>` (a `Box` painted by the chart painter).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart: Option<Box<ChartSpec>>,
+}
+
+/// Kind of a `<chart>` (U.Chart).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ChartKind {
+    /// Grouped bars, one group per category, one bar per series.
+    Bar,
+    /// One polyline per series over the point index.
+    Line,
+    /// One row of block characters (the last points of the first series).
+    Spark,
+}
+
+/// Direction of the bars of a [`ChartKind::Bar`] chart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ChartOrient {
+    /// Categories along the bottom, bars grow up.
+    Vertical,
+    /// Categories down the left side, bars grow right.
+    Horizontal,
+}
+
+/// Whether a chart shows its legend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ChartLegend {
+    /// Shown when the chart has two or more series.
+    Auto,
+    /// Always shown.
+    On,
+    /// Never shown.
+    Off,
+}
+
+/// A number of a chart that is comparable and hashable: the bits of an `f64`. A value that is not
+/// a usable number (NaN, infinite, or beyond [`ChartNum::LIMIT`]) is stored as the one canonical
+/// "missing" bit pattern, so `==` on charts is exact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ChartNum(u64);
+
+impl ChartNum {
+    /// Largest magnitude a chart accepts; anything beyond it is treated as missing. Far below
+    /// where `max - min` of two values could overflow.
+    pub const LIMIT: f64 = 1.0e15;
+    /// The missing value.
+    pub const MISSING: ChartNum = ChartNum(0x7ff8_0000_0000_0000);
+
+    /// Stores `v`, or "missing" when it is not finite or its magnitude exceeds [`Self::LIMIT`].
+    pub fn new(v: f64) -> Self {
+        if v.is_finite() && v.abs() <= Self::LIMIT {
+            // -0.0 and 0.0 are the same value
+            Self(if v == 0.0 { 0 } else { v.to_bits() })
+        } else {
+            Self::MISSING
+        }
+    }
+
+    /// The value, `None` when missing.
+    pub fn get(self) -> Option<f64> {
+        let v = f64::from_bits(self.0);
+        if v.is_finite() { Some(v) } else { None }
+    }
+}
+
+/// One series of a chart.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ChartSeries {
+    /// Name for the legend and the text form (already sanitised).
+    pub name: String,
+    /// The points in order.
+    pub values: Vec<ChartNum>,
+}
+
+/// The data a chart shows (static from markup, or replaced from an App Server list).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ChartData {
+    /// Series, at most `chart::MAX_SERIES`.
+    pub series: Vec<ChartSeries>,
+    /// Category labels (sanitised), at most as many as the longest series.
+    pub labels: Vec<String>,
+    /// Series that did not fit the limit and were dropped.
+    pub omitted_series: u32,
+    /// Points that did not fit the limit and were dropped (the largest cut of any series).
+    pub omitted_points: u32,
+}
+
+/// The model of a `<chart>` element (U.Chart): what the author wrote and the data it shows.
+/// Every field is already sanitised by `oxiterm_renderer::chart`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChartSpec {
+    /// `type`.
+    pub kind: ChartKind,
+    /// `orient` (bars only).
+    pub orient: ChartOrient,
+    /// `series`: the `List` state key the series come from; `None` = static `values`.
+    pub series_key: Option<String>,
+    /// `label-key`: the `List` state key of the category labels.
+    pub label_key: Option<String>,
+    /// `names`: series names from markup (a series item may bring its own).
+    pub names: Vec<String>,
+    /// `colors`: series colours from markup (the rest come from the built-in palette).
+    pub colors: Vec<crate::style::AnsiColor>,
+    /// `ref`: a reference line.
+    pub reference: Option<ChartNum>,
+    /// `ref-label`.
+    pub ref_label: String,
+    /// `min`.
+    pub min: Option<ChartNum>,
+    /// `max`.
+    pub max: Option<ChartNum>,
+    /// `unit`: appended to the numbers of axes and of the text form.
+    pub unit: String,
+    /// `legend`.
+    pub legend: ChartLegend,
+    /// `labels` of the markup: the category labels when the data brings none (always the labels of a
+    /// static chart).
+    pub labels: Vec<String>,
+    /// The data.
+    pub data: ChartData,
 }
 
 /// What a `Box` lowered from table markup is (U.Table). The nodes are ordinary boxes and text

@@ -1341,7 +1341,7 @@ impl EventLoop {
                 self.script.observe_external_state(&*self.session.state.read());
                 // An `append:`/`clear:` on a list that a table shows must show at once (the same step
                 // as the script branch above runs through `expand_all_for_nodes`).
-                self.expand_all_tables();
+                self.expand_all_bound();
             }
         }
     }
@@ -1439,7 +1439,36 @@ impl EventLoop {
                 }
             }
         }
+        self.expand_all_bound();
+    }
+
+    /// Expands every node fed from a state list: tables (U.Table) and charts (U.Chart). The one place
+    /// both call sites (a state change, a plain action) go through.
+    fn expand_all_bound(&mut self) {
         self.expand_all_tables();
+        self.expand_all_charts();
+    }
+
+    /// Replaces the data of every `<chart series="key">` from its `List` state key (and `label-key`).
+    /// Charts own no child nodes, so there is nothing to free and no focus to move; the page is only
+    /// repainted when the data changed.
+    fn expand_all_charts(&mut self) {
+        let charts: Vec<(NodeId, String, Option<String>)> = self
+            .doc
+            .arena
+            .iter()
+            .filter_map(|(id, n)| n.attrs.chart.as_deref().and_then(|c| c.series_key.clone().map(|k| (id, k, c.label_key.clone()))))
+            .collect();
+        for (id, key, label_key) in charts {
+            let list = |k: &str| match self.session.state.read().get(k) {
+                Some(crate::state::StateValue::List(l)) => l.clone(),
+                _ => Vec::new(),
+            };
+            let (items, labels) = (list(&key), label_key.as_deref().map(list).unwrap_or_default());
+            if crate::expand::expand_chart(&mut self.doc, id, &items, &labels) {
+                self.needs_render = true;
+            }
+        }
     }
 
     /// Expands the data-bound `<table rows="key">` nodes (U.Table). Rows that arrive or leave change
