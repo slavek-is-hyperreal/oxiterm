@@ -17,6 +17,17 @@ use crate::session::{SessionRegistry, THTMLDocument};
 use crate::ratelimit::RateLimiter;
 use tracing::{info, warn};
 
+/// Authentication methods the SSH server offers. `none` (log in with no credentials, so
+/// OpenSSH shows no password prompt) is offered only in `--no-auth` mode; password and
+/// public key stay available in both modes so existing clients keep working.
+pub fn auth_methods(no_auth: bool) -> russh::MethodSet {
+    if no_auth {
+        russh::MethodSet::from(&[russh::MethodKind::None, russh::MethodKind::PublicKey, russh::MethodKind::Password][..])
+    } else {
+        russh::MethodSet::from(&[russh::MethodKind::PublicKey, russh::MethodKind::Password][..])
+    }
+}
+
 /// Runs the main TCP listener loop for incoming SSH connection streams.
 ///
 /// Binds to the configured address/port, loads keys, and registers active client handles.
@@ -29,7 +40,7 @@ pub async fn run_server(
 ) -> Result<()> {
     let mut ssh_config = russh::server::Config {
         auth_rejection_time_initial: Some(std::time::Duration::from_secs(3)),
-        methods: russh::MethodSet::from(&[russh::MethodKind::PublicKey, russh::MethodKind::Password][..]),
+        methods: auth_methods(config.server.no_auth),
         ..Default::default()
     };
     ssh_config.keys.push(keys::load_host_key(&config.server.host_key_path)?);

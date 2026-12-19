@@ -1096,6 +1096,11 @@ pub(crate) fn resolve_node_style(node: &oxiterm_proto::dom::Node, active: &[&(Se
         };
 
         let mut new_style = crate::table::default_style(node.attrs.table_role);
+        // A `<for>` stacks its items (one per line); a `for { flex-direction: row; }` rule or an
+        // inline style still wins, the cascade below runs after this default.
+        if node.tag == oxiterm_proto::dom::NodeTag::For {
+            new_style.flex_direction = oxiterm_proto::style::FlexDirection::Column;
+        }
 
         let matches_tag = |sel: &Selector| matches!(sel, Selector::Tag(t) if t.eq_ignore_ascii_case(tag_name));
         let matches_class = |sel: &Selector| matches!(sel, Selector::Class(c) if node.attrs.class.contains(c));

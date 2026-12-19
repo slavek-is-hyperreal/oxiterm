@@ -257,7 +257,7 @@ You can configure the server behavior using the following environment variables:
 | `OXITERM_PORT` | `2222` | Port on which the SSH server listens |
 | `OXITERM_HOST` | `0.0.0.0` | SSH listening IP address |
 | `OXITERM_PASSWORD` | (none) | SSH login password (if set, enables password authentication) |
-| `OXITERM_NO_AUTH` | `false` | Disables SSH authentication (required in dev mode when authorized_keys are missing) |
+| `OXITERM_NO_AUTH` | `false` | Disables SSH authentication: the SSH `none` method is accepted, so `ssh` logs in without a password prompt (any password or key is accepted too). Required in dev mode when authorized_keys are missing; never on a reachable host |
 | `OXITERM_WEB_PORT` | `8080` | HTTP/WebSocket server port for web browser access |
 | `OXITERM_APP_SERVER` | (none) | URL of the external application server for event-htmx actions. `http`/`https` only; a host that is or resolves to a link-local or cloud-metadata address (`169.254.0.0/16`, `fe80::/10`, `100.100.100.200`, `fd00:ec2::254`, also as IPv4-mapped IPv6) is refused, and redirects are not followed. Loopback and private addresses are allowed (the App Server usually runs next to OxiTerm). Responses above 1 MiB are dropped. |
 | `OXITERM_APP_TOKEN` | (none) | **Circuit breaker for the `/patch` push endpoint.** When set to a non-empty value, OxiTerm includes `Authorization: Bearer <token>` in every outgoing `/events` POST, and enables `POST /sessions/{id}/patch` for push patches from the App Server. **Unset or empty ⇒ the `/patch` endpoint returns 404 (disabled).** |
