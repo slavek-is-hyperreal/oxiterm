@@ -163,6 +163,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.Polyglot | todo | — | OxiUI for every language |
 | U.Table | done on dev (local-mode wasm bundle rebuild pending) | 2026-12-18, b5b5298a | Native `<table>` element ([spec](../stages/U.Table/spec.md)) |
 | U.Chart | todo | — | Native `<chart>` element |
+| U.PatchOps | todo | — | List operations in state patches (append, trim) |
 | U.Mode | todo | — | GUI as the browser default |
 | U.Text | in-progress (sub-cell scroll, mono wrap measure, focus-ring row and styled font files merged; shaper and renderers do not use the styled faces yet) | 2026-12-13, 6bce1f9 | Proportional text follow-ups |
 | U.Scroll | done | 2026-12-01, d82883a | Box scrolling and bottom anchor |
@@ -402,6 +403,13 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 - Scope: `<chart>` with a small fixed set of types: bar (grouped bars, e.g. engine A vs engine B per benchmark, with a reference line such as 1.0), line (a time series, e.g. build times), sparkline (one row of text in cell mode); data and labels fed from App Server state like [U.Table](#s-u-table); axes with labels and a legend; cell mode draws with block or braille characters, GUI mode with display-list paths; a text fallback (the numbers) on archaic levels and in the accessibility tree.
 - Gate: golden renders in every mode, live-update trace, reference section, demo page; BAD ACTOR on NaN/infinite/huge values, 10^5 points, empty series, label injection, render cost.
 - Depends: [U.Table](#s-u-table) (shared data-binding format). Status: todo.
+
+<a id="s-u-patchops"></a>
+#### U.PatchOps List operations in state patches (owner 2026-12-19)
+- Why: a patch replaces a whole `List` value, so an App Server that streams a build log, a growing [U.Table](#s-u-table) or a live [U.Chart](#s-u-chart) series re-sends the whole list several times a second (500 rows cost 19-50 ms per patch on the server today); the first user, the [KOVAL](https://github.com/slavek-is-hyperreal/KOVAL) panel, needs a live log.
+- Scope: patch operations on a `List` key without re-sending it: append items, prepend, keep only the last (or first) N items, optionally replace or remove one item by a row id for tables; same limits as today (100 keys, 64 KiB per string, 1000 items after the operation); expansion work proportional to the change (only new rows built, U.Table row reuse kept); documented in docs/app-server-guide.md; works for `<for each>`, `<table rows>` and `<chart>` data.
+- Gate: live-update traces (append/trim/replace), cost measurement against full-list patches, BAD ACTOR on operation floods, huge appends, ids that do not exist, interleaving with full replacements.
+- Depends: none ([U.Table](#s-u-table) and [U.Chart](#s-u-chart) benefit). Status: todo.
 
 <a id="s-u-apps"></a>
 #### U.Apps App Server and apps
