@@ -98,6 +98,20 @@ text { fg: #e2e8f0; }
             <text class="row-desc">Resize terminal window &lt; 800px width</text>
         </box>
 
+        <box class="feature-row">
+            <text class="row-title">11. Tables (&lt;table&gt;)</text>
+            <box class="row-btn" style="border-color: #38bdf8;" event-htmx="demos/table.thtml">
+                <text style="fg: #38bdf8; height: 1;">&gt; Try Table Demo</text>
+            </box>
+        </box>
+
+        <box class="feature-row">
+            <text class="row-title">12. Charts (&lt;chart&gt;)</text>
+            <box class="row-btn" style="border-color: #4ade80;" event-htmx="demos/chart.thtml">
+                <text style="fg: #4ade80; height: 1;">&gt; Try Chart Demo</text>
+            </box>
+        </box>
+
     </box>
 
     <!-- Footer -->

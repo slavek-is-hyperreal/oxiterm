@@ -41,6 +41,14 @@
 
  10. Auto Mobile View (_mobile)    Resize terminal window < 800px width
 
+                                                      [11] +------------------+
+ 11. Tables (<table>)                                      | > Try Table Demo |
+                                                           +------------------+
+
+                                                      [12] +------------------+
+ 12. Charts (<chart>)                                      | > Try Chart Demo |
+                                                           +------------------+
+
   [Tab] Select Demo [Enter] Open Live Demo
 
 Choices:
@@ -54,4 +62,6 @@ Choices:
  [8] link: Try Video Demo
  [9] link: Try Todo Demo
  [10] link: Try Spotify App
+ [11] link: Try Table Demo
+ [12] link: Try Chart Demo
 Type a number and press Enter. r = print the page again, q = quit.

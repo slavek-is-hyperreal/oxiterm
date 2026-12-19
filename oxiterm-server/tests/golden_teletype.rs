@@ -18,6 +18,7 @@ const PAGES: &[(&str, &str)] = &[
     ("demos/diagram.thtml", "demos__diagram"),
     ("demos/counter.thtml", "demos__counter"),
     ("demos/input.thtml", "demos__input"),
+    ("demos/chart.thtml", "demos__chart"),
 ];
 
 /// Same rule as `EventLoop::rebuild_focusable_nodes`, without the `bind-show` filter (no state).

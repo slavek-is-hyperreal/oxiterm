@@ -1,0 +1,93 @@
+
+ +----------------------------------------------------------------------
+ |  Charts: benchmark bars, build times, a sparkline            [1] < Ba
+ +----------------------------------------------------------------------
+
+ Engine A vs engine B, ratio B / A (red line: 1.0)
+ bar chart, 1 series, 30 categories
+ sort: 0.7
+ json_tokenize: 1.25
+ matmul: 1.15
+ fft: 1.05
+ regex: 0.95
+ base64: 0.85
+ sha256: 0.75
+ crc32: 1.3
+ lz4: 1.2
+ zstd: 1.1
+ bfs: 1
+ dijkstra: 0.9
+ nbody: 0.8
+ mandelbrot: 0.7
+ spectral: 1.25
+ fannkuch: 1.15
+ richards: 1.05
+ deltablue: 0.95
+ havlak: 0.85
+ tree_walk: 0.75
+ sieve: 1.3
+ queens: 1.2
+ hanoi: 1.1
+ towers: 1
+ ackermann: 0.9
+ fib: 0.8
+ collatz: 0.7
+ primes: 1.25
+ hash_map: 1.15
+ string_cat: 1.05
+ parity line at 1
+
+ Engine A vs engine B (ms), both bars per benchmark
+ Benchmark times of engine A and B
+ bar chart, 2 series, 30 categories
+ sort: engine A=4ms, engine B=2.8ms
+ json_tokenize: engine A=47.4ms, engine B=59.2ms
+ matmul: engine A=19.5ms, engine B=22.4ms
+ fft: engine A=62.9ms, engine B=66ms
+ regex: engine A=35ms, engine B=33.2ms
+ base64: engine A=7.1ms, engine B=6ms
+ sha256: engine A=50.5ms, engine B=37.9ms
+ crc32: engine A=22.6ms, engine B=29.4ms
+ lz4: engine A=66ms, engine B=79.2ms
+ zstd: engine A=38.1ms, engine B=41.9ms
+ bfs: engine A=10.2ms, engine B=10.2ms
+ dijkstra: engine A=53.6ms, engine B=48.2ms
+ nbody: engine A=25.7ms, engine B=20.6ms
+ mandelbrot: engine A=69.1ms, engine B=48.4ms
+ spectral: engine A=41.2ms, engine B=51.5ms
+ fannkuch: engine A=13.3ms, engine B=15.3ms
+ richards: engine A=56.7ms, engine B=59.5ms
+ deltablue: engine A=28.8ms, engine B=27.4ms
+ havlak: engine A=72.2ms, engine B=61.4ms
+ tree_walk: engine A=44.3ms, engine B=33.2ms
+ sieve: engine A=16.4ms, engine B=21.3ms
+ queens: engine A=59.8ms, engine B=71.8ms
+ hanoi: engine A=31.9ms, engine B=35.1ms
+ towers: engine A=4ms, engine B=4ms
+ ackermann: engine A=47.4ms, engine B=42.7ms
+ fib: engine A=19.5ms, engine B=15.6ms
+ collatz: engine A=62.9ms, engine B=44ms
+ primes: engine A=35ms, engine B=43.8ms
+ hash_map: engine A=7.1ms, engine B=8.2ms
+ string_cat: engine A=50.5ms, engine B=53ms
+
+ Build durations (live)
+ Build durations in seconds
+ line chart: no data
+
+ +----------+ +----------+ +-----------+ +-------+
+ |[add 31 s]| |[add 48 s]| |[add a gap]| |[clear]|
+ +----------+ +----------+ +-----------+ +-------+
+ An App Server patches: POST /sessions/ID/patch {"times": ["31", "29", "
+
+ Last 50 builds
+ core/avx2   50 points, min 5, max 38, last 18
+ live        sparkline chart: no data
+
+Choices:
+ [1] link: Back
+ [2] action: [add 31 s]
+ [3] action: [add 48 s]
+ [4] action: [add a gap]
+ [5] action: [clear]
+Type a number and press Enter. r = print the page again, q = quit.

@@ -500,3 +500,19 @@ fn number_formatting() {
         assert_eq!(chart::fmt_num(v), s, "{v}");
     }
 }
+
+#[test]
+fn the_demo_page_renders_in_every_mode_and_level() {
+    const DEMO: &str = include_str!("../../examples/demos/chart.thtml");
+    let r = render(DEMO, 80, 120);
+    let rows = r.rows().join("\n");
+    assert!(rows.contains("bench_0") || rows.contains("sort"), "{rows}");
+    assert!(rows.contains("▁") || rows.contains("▂") || rows.contains("█"), "the sparkline row");
+    assert!(!rows.contains("more"), "no chart of the demo is cut:\n{rows}");
+    for level in [ArchaicLevel::A2, ArchaicLevel::A3, ArchaicLevel::A5] {
+        let r = render_level(DEMO, 80, 120, level);
+        assert!(r.rows().join("\n").contains("sort"), "{level:?}");
+    }
+    let (list, _, _) = dl_dump::render(DEMO, RenderMode::Gui, 80, 120);
+    assert!(list.items.iter().any(|i| matches!(i, DisplayItem::Fill { fg, bg, .. } if fg == bg && matches!(fg, AnsiColor::TrueColor(..)))));
+}

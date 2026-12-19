@@ -266,3 +266,22 @@ fn live_update_cost_of_300_points_and_30_by_2_bars() {
     r.patch("times", pts(301));
     eprintln!("U.Chart 300 points, unchanged list: {:?}", t.elapsed());
 }
+
+#[test]
+fn the_demo_page_buttons_feed_the_live_chart_at_once() {
+    const DEMO: &str = include_str!("../../examples/demos/chart.thtml");
+    let mut r = rig(DEMO);
+    let find = |r: &Rig, text: &str| r.el.doc.arena.iter().find(|(_, n)| n.text.as_deref() == Some(text)).map(|(i, n)| (i, n.attrs.event_htmx.clone().unwrap())).unwrap();
+    assert_eq!(r.data("ratio").series[0].values.len(), 30);
+    assert_eq!(r.data("ms").series.len(), 2);
+    let (add, add_action) = find(&r, "[add 31 s]");
+    let (gap, gap_action) = find(&r, "[add a gap]");
+    let (clear, clear_action) = find(&r, "[clear]");
+    r.el.handle_htmx_target(add, &add_action);
+    r.el.handle_htmx_target(add, &add_action);
+    r.el.handle_htmx_target(gap, &gap_action);
+    r.el.handle_htmx_target(add, &add_action);
+    assert_eq!(r.values("times", 0), vec![Some(31.0), Some(31.0), None, Some(31.0)], "an append: shows its point without waiting for a patch");
+    r.el.handle_htmx_target(clear, &clear_action);
+    assert!(r.data("times").series.iter().all(|s| s.values.is_empty()));
+}
