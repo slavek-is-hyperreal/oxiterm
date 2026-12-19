@@ -1,0 +1,7 @@
+<!-- Trace-harness fixture: a line chart and a bar chart fed by App Server patches. -->
+<screen style="width: 50; height: 20;">
+    <box style="flex-direction: column; width: 48;">
+        <chart type="line" series="times" unit="s" style="width: 48; height: 8;"/>
+        <chart type="bar" orient="h" series="bench" names="A,B" ref="1" style="width: 48; height: 8;"/>
+    </box>
+</screen>

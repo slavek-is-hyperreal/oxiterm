@@ -94,6 +94,8 @@ const TRACES: &[&str] = &[
     "pointer-sans-gui",
     "table-cell",
     "table-gui",
+    "chart-cell",
+    "chart-gui",
 ];
 
 // ---------------------------------------------------------------------------------------
@@ -1133,6 +1135,35 @@ fn trace_table_cell() {
 #[test]
 fn trace_table_gui() {
     check_baseline("table-gui", &script_table(Mode::Gui));
+}
+
+/// U.Chart: charts fed by App Server patches: a line is appended, replaced with a gap, and emptied;
+/// two bars change one value. In GUI mode the frames carry the changed `Fill` and `Path` items.
+fn script_chart(mode: Mode) -> String {
+    let mut run = Run::start(mode, &pages_dir(), "chart_live.thtml", false);
+    run.watch(&["times", "bench"]);
+    run.snap("initial frame (no data)");
+    run.push_patch(r#"{"times": ["3", "4", "3.5"]}"#);
+    run.snap("three build times");
+    run.push_patch(r#"{"times": ["3", "4", "3.5", "9", "4"]}"#);
+    run.snap("two points appended");
+    run.push_patch(r#"{"times": ["3", "4", "-", "9", "4"], "bench": [{"name":"A","values":[0.8,1.2],"labels":["sort","json"]}, [0.9, 1.0]]}"#);
+    run.snap("a gap in the line, two bar series");
+    run.push_patch(r#"{"bench": [{"name":"A","values":[0.8,1.4],"labels":["sort","json"]}, [0.9, 1.0]]}"#);
+    run.snap("one bar value changed");
+    run.push_patch(r#"{"times": [], "bench": []}"#);
+    run.snap("both charts emptied");
+    run.finish()
+}
+
+#[test]
+fn trace_chart_cell() {
+    check_baseline("chart-cell", &script_chart(Mode::Cell));
+}
+
+#[test]
+fn trace_chart_gui() {
+    check_baseline("chart-gui", &script_chart(Mode::Gui));
 }
 
 /// Typing into a plain and a password input (the password stays masked), backspace, and a

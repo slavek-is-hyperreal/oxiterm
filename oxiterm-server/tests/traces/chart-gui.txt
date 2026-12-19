@@ -1,0 +1,554 @@
+##### step 1: initial frame (no data)
+page: chart_live.thtml
+notices: (none)
+state: times=- bench=-
+grid:
+  size 80x24
+  ||
+  ||
+  |               no data|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  |                ┈ 1|
+  |               │|
+  |               │|
+  |               │|
+  |               │|
+  |               │|
+  |               └───────────────────────────────────────────────|
+  |                0                                             1|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  style 0: 0-79 fg=c15 bg=c0
+  style 1: 0-79 fg=c15 bg=c0
+  style 2: 0-79 fg=c15 bg=c0
+  style 3: 0-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
+  style 5: 0-79 fg=c15 bg=c0
+  style 6: 0-79 fg=c15 bg=c0
+  style 7: 0-79 fg=c15 bg=c0
+  style 8: 0-79 fg=c15 bg=c0
+  style 9: 0-79 fg=c15 bg=c0
+  style 10: 0-15 fg=c15 bg=c0 | 16-16 fg=#eb5a5a bg=c0 | 17-79 fg=c15 bg=c0
+  style 11: 0-79 fg=c15 bg=c0
+  style 12: 0-79 fg=c15 bg=c0
+  style 13: 0-79 fg=c15 bg=c0
+  style 14: 0-79 fg=c15 bg=c0
+  style 15: 0-79 fg=c15 bg=c0
+  style 16: 0-79 fg=c15 bg=c0
+  style 17: 0-79 fg=c15 bg=c0
+  style 18: 0-79 fg=c15 bg=c0
+  style 19: 0-79 fg=c15 bg=c0
+  style 20: 0-79 fg=c15 bg=c0
+  style 21: 0-79 fg=c15 bg=c0
+  style 22: 0-79 fg=c15 bg=c0
+  style 23: 0-79 fg=c15 bg=c0
+display_list:
+  Fill n0 (0.00,0.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n0 (15.00,2.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n1 (15.00,2.00 50.00x20.00) r=0.00 fg=c15 bg=c0
+  Fill n2 (15.00,2.00 48.00x20.00) r=0.00 fg=c15 bg=c0
+  Fill n3 (15.00,2.00 48.00x8.00) r=0.00 fg=c15 bg=c0
+  Text n3 @(15.00,2.00) clip=(15.00,2.00 7.00x1.00) fg=c15 bg=c0 mods= "no data"
+  Fill n4 (15.00,10.00 48.00x8.00) r=0.00 fg=c15 bg=c0
+  Text n4 @(16.00,10.00) clip=(16.00,10.00 1.00x1.00) fg=#eb5a5a bg=c0 mods= "┈"
+  Text n4 @(18.00,10.00) clip=(18.00,10.00 1.00x1.00) fg=c15 bg=c0 mods= "1"
+  Text n4 @(15.00,11.00) clip=(15.00,11.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,12.00) clip=(15.00,12.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,13.00) clip=(15.00,13.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,14.00) clip=(15.00,14.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,15.00) clip=(15.00,15.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,16.00) clip=(15.00,16.00 1.00x1.00) fg=c15 bg=c0 mods= "└"
+  Text n4 @(16.00,16.00) clip=(16.00,16.00 47.00x1.00) fg=c15 bg=c0 mods= "───────────────────────────────────────────────"
+  Text n4 @(16.00,17.00) clip=(16.00,17.00 1.00x1.00) fg=c15 bg=c0 mods= "0"
+  Text n4 @(62.00,17.00) clip=(62.00,17.00 1.00x1.00) fg=c15 bg=c0 mods= "1"
+  Path n4 cmds=10 fill=None stroke=Some(("#eb5a5a", 0.12))
+aria:
+  v=1 focus=null
+  application (15.00,2.00 80.00x24.00) id=0 label=""
+    application (15.00,2.00 50.00x20.00) id=1 label=""
+      group (15.00,2.00 48.00x20.00) id=2 label=""
+        img (15.00,2.00 48.00x8.00) id=3 label="line chart: no data"
+        img (15.00,10.00 48.00x8.00) id=4 label="bar chart: no data"
+##### step 2: three build times
+page: chart_live.thtml
+notices: (none)
+state: times=List(["3", "4", "3.5"]) bench=-
+grid:
+  size 80x24
+  ||
+  ||
+  |                 4s│|
+  |                   │|
+  |                   │|
+  |               3.5s│|
+  |                   │|
+  |                   │|
+  |                 3s│|
+  |                   └───────────────────────────────────────────|
+  |                ┈ 1|
+  |               │|
+  |               │|
+  |               │|
+  |               │|
+  |               │|
+  |               └───────────────────────────────────────────────|
+  |                0                                             1|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  style 0: 0-79 fg=c15 bg=c0
+  style 1: 0-79 fg=c15 bg=c0
+  style 2: 0-79 fg=c15 bg=c0
+  style 3: 0-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
+  style 5: 0-79 fg=c15 bg=c0
+  style 6: 0-79 fg=c15 bg=c0
+  style 7: 0-79 fg=c15 bg=c0
+  style 8: 0-79 fg=c15 bg=c0
+  style 9: 0-79 fg=c15 bg=c0
+  style 10: 0-15 fg=c15 bg=c0 | 16-16 fg=#eb5a5a bg=c0 | 17-79 fg=c15 bg=c0
+  style 11: 0-79 fg=c15 bg=c0
+  style 12: 0-79 fg=c15 bg=c0
+  style 13: 0-79 fg=c15 bg=c0
+  style 14: 0-79 fg=c15 bg=c0
+  style 15: 0-79 fg=c15 bg=c0
+  style 16: 0-79 fg=c15 bg=c0
+  style 17: 0-79 fg=c15 bg=c0
+  style 18: 0-79 fg=c15 bg=c0
+  style 19: 0-79 fg=c15 bg=c0
+  style 20: 0-79 fg=c15 bg=c0
+  style 21: 0-79 fg=c15 bg=c0
+  style 22: 0-79 fg=c15 bg=c0
+  style 23: 0-79 fg=c15 bg=c0
+display_list:
+  Fill n0 (0.00,0.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n0 (15.00,2.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n1 (15.00,2.00 50.00x20.00) r=0.00 fg=c15 bg=c0
+  Fill n2 (15.00,2.00 48.00x20.00) r=0.00 fg=c15 bg=c0
+  Fill n3 (15.00,2.00 48.00x8.00) r=0.00 fg=c15 bg=c0
+  Text n3 @(19.00,2.00) clip=(19.00,2.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(19.00,3.00) clip=(19.00,3.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(19.00,4.00) clip=(19.00,4.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(19.00,5.00) clip=(19.00,5.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(19.00,6.00) clip=(19.00,6.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(19.00,7.00) clip=(19.00,7.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(19.00,8.00) clip=(19.00,8.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(17.00,2.00) clip=(17.00,2.00 2.00x1.00) fg=c15 bg=c0 mods= "4s"
+  Text n3 @(15.00,5.00) clip=(15.00,5.00 4.00x1.00) fg=c15 bg=c0 mods= "3.5s"
+  Text n3 @(17.00,8.00) clip=(17.00,8.00 2.00x1.00) fg=c15 bg=c0 mods= "3s"
+  Text n3 @(19.00,9.00) clip=(19.00,9.00 1.00x1.00) fg=c15 bg=c0 mods= "└"
+  Text n3 @(20.00,9.00) clip=(20.00,9.00 43.00x1.00) fg=c15 bg=c0 mods= "───────────────────────────────────────────"
+  Path n3 cmds=3 fill=None stroke=Some(("#4c9aff", 0.25))
+  Fill n4 (15.00,10.00 48.00x8.00) r=0.00 fg=c15 bg=c0
+  Text n4 @(16.00,10.00) clip=(16.00,10.00 1.00x1.00) fg=#eb5a5a bg=c0 mods= "┈"
+  Text n4 @(18.00,10.00) clip=(18.00,10.00 1.00x1.00) fg=c15 bg=c0 mods= "1"
+  Text n4 @(15.00,11.00) clip=(15.00,11.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,12.00) clip=(15.00,12.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,13.00) clip=(15.00,13.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,14.00) clip=(15.00,14.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,15.00) clip=(15.00,15.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,16.00) clip=(15.00,16.00 1.00x1.00) fg=c15 bg=c0 mods= "└"
+  Text n4 @(16.00,16.00) clip=(16.00,16.00 47.00x1.00) fg=c15 bg=c0 mods= "───────────────────────────────────────────────"
+  Text n4 @(16.00,17.00) clip=(16.00,17.00 1.00x1.00) fg=c15 bg=c0 mods= "0"
+  Text n4 @(62.00,17.00) clip=(62.00,17.00 1.00x1.00) fg=c15 bg=c0 mods= "1"
+  Path n4 cmds=10 fill=None stroke=Some(("#eb5a5a", 0.12))
+aria:
+  v=1 focus=null
+  application (15.00,2.00 80.00x24.00) id=0 label=""
+    application (15.00,2.00 50.00x20.00) id=1 label=""
+      group (15.00,2.00 48.00x20.00) id=2 label=""
+        img (15.00,2.00 48.00x8.00) id=3 label="line chart, 1 series\n3 points, min 3s, max 4s, last 3.5s\nlast 3: 3s 4s 3.5s"
+        img (15.00,10.00 48.00x8.00) id=4 label="bar chart: no data"
+##### step 3: two points appended
+page: chart_live.thtml
+notices: (none)
+state: times=List(["3", "4", "3.5", "9", "4"]) bench=-
+grid:
+  size 80x24
+  ||
+  ||
+  |               9s│|
+  |                 │|
+  |                 │|
+  |               6s│|
+  |                 │|
+  |                 │|
+  |               3s│|
+  |                 └─────────────────────────────────────────────|
+  |                ┈ 1|
+  |               │|
+  |               │|
+  |               │|
+  |               │|
+  |               │|
+  |               └───────────────────────────────────────────────|
+  |                0                                             1|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  style 0: 0-79 fg=c15 bg=c0
+  style 1: 0-79 fg=c15 bg=c0
+  style 2: 0-79 fg=c15 bg=c0
+  style 3: 0-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
+  style 5: 0-79 fg=c15 bg=c0
+  style 6: 0-79 fg=c15 bg=c0
+  style 7: 0-79 fg=c15 bg=c0
+  style 8: 0-79 fg=c15 bg=c0
+  style 9: 0-79 fg=c15 bg=c0
+  style 10: 0-15 fg=c15 bg=c0 | 16-16 fg=#eb5a5a bg=c0 | 17-79 fg=c15 bg=c0
+  style 11: 0-79 fg=c15 bg=c0
+  style 12: 0-79 fg=c15 bg=c0
+  style 13: 0-79 fg=c15 bg=c0
+  style 14: 0-79 fg=c15 bg=c0
+  style 15: 0-79 fg=c15 bg=c0
+  style 16: 0-79 fg=c15 bg=c0
+  style 17: 0-79 fg=c15 bg=c0
+  style 18: 0-79 fg=c15 bg=c0
+  style 19: 0-79 fg=c15 bg=c0
+  style 20: 0-79 fg=c15 bg=c0
+  style 21: 0-79 fg=c15 bg=c0
+  style 22: 0-79 fg=c15 bg=c0
+  style 23: 0-79 fg=c15 bg=c0
+display_list:
+  Fill n0 (0.00,0.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n0 (15.00,2.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n1 (15.00,2.00 50.00x20.00) r=0.00 fg=c15 bg=c0
+  Fill n2 (15.00,2.00 48.00x20.00) r=0.00 fg=c15 bg=c0
+  Fill n3 (15.00,2.00 48.00x8.00) r=0.00 fg=c15 bg=c0
+  Text n3 @(17.00,2.00) clip=(17.00,2.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(17.00,3.00) clip=(17.00,3.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(17.00,4.00) clip=(17.00,4.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(17.00,5.00) clip=(17.00,5.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(17.00,6.00) clip=(17.00,6.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(17.00,7.00) clip=(17.00,7.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(17.00,8.00) clip=(17.00,8.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(15.00,2.00) clip=(15.00,2.00 2.00x1.00) fg=c15 bg=c0 mods= "9s"
+  Text n3 @(15.00,5.00) clip=(15.00,5.00 2.00x1.00) fg=c15 bg=c0 mods= "6s"
+  Text n3 @(15.00,8.00) clip=(15.00,8.00 2.00x1.00) fg=c15 bg=c0 mods= "3s"
+  Text n3 @(17.00,9.00) clip=(17.00,9.00 1.00x1.00) fg=c15 bg=c0 mods= "└"
+  Text n3 @(18.00,9.00) clip=(18.00,9.00 45.00x1.00) fg=c15 bg=c0 mods= "─────────────────────────────────────────────"
+  Path n3 cmds=5 fill=None stroke=Some(("#4c9aff", 0.25))
+  Fill n4 (15.00,10.00 48.00x8.00) r=0.00 fg=c15 bg=c0
+  Text n4 @(16.00,10.00) clip=(16.00,10.00 1.00x1.00) fg=#eb5a5a bg=c0 mods= "┈"
+  Text n4 @(18.00,10.00) clip=(18.00,10.00 1.00x1.00) fg=c15 bg=c0 mods= "1"
+  Text n4 @(15.00,11.00) clip=(15.00,11.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,12.00) clip=(15.00,12.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,13.00) clip=(15.00,13.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,14.00) clip=(15.00,14.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,15.00) clip=(15.00,15.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,16.00) clip=(15.00,16.00 1.00x1.00) fg=c15 bg=c0 mods= "└"
+  Text n4 @(16.00,16.00) clip=(16.00,16.00 47.00x1.00) fg=c15 bg=c0 mods= "───────────────────────────────────────────────"
+  Text n4 @(16.00,17.00) clip=(16.00,17.00 1.00x1.00) fg=c15 bg=c0 mods= "0"
+  Text n4 @(62.00,17.00) clip=(62.00,17.00 1.00x1.00) fg=c15 bg=c0 mods= "1"
+  Path n4 cmds=10 fill=None stroke=Some(("#eb5a5a", 0.12))
+aria:
+  v=1 focus=null
+  application (15.00,2.00 80.00x24.00) id=0 label=""
+    application (15.00,2.00 50.00x20.00) id=1 label=""
+      group (15.00,2.00 48.00x20.00) id=2 label=""
+        img (15.00,2.00 48.00x8.00) id=3 label="line chart, 1 series\n5 points, min 3s, max 9s, last 4s\nlast 5: 3s 4s 3.5s 9s 4s"
+        img (15.00,10.00 48.00x8.00) id=4 label="bar chart: no data"
+##### step 4: a gap in the line, two bar series
+page: chart_live.thtml
+notices: (none)
+state: times=List(["3", "4", "-", "9", "4"]) bench=List(["{\"labels\":[\"sort\",\"json\"],\"name\":\"A\",\"values\":[0.8,1.2]}", "[0.9,1.0]"])
+grid:
+  size 80x24
+  ||
+  ||
+  |               9s│|
+  |                 │|
+  |                 │|
+  |               6s│|
+  |                 │|
+  |                 │|
+  |               3s│|
+  |                 └─────────────────────────────────────────────|
+  |                    ■ A  ■ B  ┈ 1|
+  |               sort│|
+  |                   │|
+  |                   │|
+  |               json│|
+  |                   │|
+  |                   └───────────────────────────────────────────|
+  |                    0                                       1.2|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  style 0: 0-79 fg=c15 bg=c0
+  style 1: 0-79 fg=c15 bg=c0
+  style 2: 0-79 fg=c15 bg=c0
+  style 3: 0-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
+  style 5: 0-79 fg=c15 bg=c0
+  style 6: 0-79 fg=c15 bg=c0
+  style 7: 0-79 fg=c15 bg=c0
+  style 8: 0-79 fg=c15 bg=c0
+  style 9: 0-79 fg=c15 bg=c0
+  style 10: 0-19 fg=c15 bg=c0 | 20-20 fg=#4c9aff bg=c0 | 21-24 fg=c15 bg=c0 | 25-25 fg=#ff8c42 bg=c0 | 26-29 fg=c15 bg=c0 | 30-30 fg=#eb5a5a bg=c0 | 31-79 fg=c15 bg=c0
+  style 11: 0-79 fg=c15 bg=c0
+  style 12: 0-79 fg=c15 bg=c0
+  style 13: 0-79 fg=c15 bg=c0
+  style 14: 0-79 fg=c15 bg=c0
+  style 15: 0-79 fg=c15 bg=c0
+  style 16: 0-79 fg=c15 bg=c0
+  style 17: 0-79 fg=c15 bg=c0
+  style 18: 0-79 fg=c15 bg=c0
+  style 19: 0-79 fg=c15 bg=c0
+  style 20: 0-79 fg=c15 bg=c0
+  style 21: 0-79 fg=c15 bg=c0
+  style 22: 0-79 fg=c15 bg=c0
+  style 23: 0-79 fg=c15 bg=c0
+display_list:
+  Fill n0 (0.00,0.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n0 (15.00,2.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n1 (15.00,2.00 50.00x20.00) r=0.00 fg=c15 bg=c0
+  Fill n2 (15.00,2.00 48.00x20.00) r=0.00 fg=c15 bg=c0
+  Fill n3 (15.00,2.00 48.00x8.00) r=0.00 fg=c15 bg=c0
+  Text n3 @(17.00,2.00) clip=(17.00,2.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(17.00,3.00) clip=(17.00,3.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(17.00,4.00) clip=(17.00,4.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(17.00,5.00) clip=(17.00,5.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(17.00,6.00) clip=(17.00,6.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(17.00,7.00) clip=(17.00,7.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(17.00,8.00) clip=(17.00,8.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(15.00,2.00) clip=(15.00,2.00 2.00x1.00) fg=c15 bg=c0 mods= "9s"
+  Text n3 @(15.00,5.00) clip=(15.00,5.00 2.00x1.00) fg=c15 bg=c0 mods= "6s"
+  Text n3 @(15.00,8.00) clip=(15.00,8.00 2.00x1.00) fg=c15 bg=c0 mods= "3s"
+  Text n3 @(17.00,9.00) clip=(17.00,9.00 1.00x1.00) fg=c15 bg=c0 mods= "└"
+  Text n3 @(18.00,9.00) clip=(18.00,9.00 45.00x1.00) fg=c15 bg=c0 mods= "─────────────────────────────────────────────"
+  Path n3 cmds=4 fill=None stroke=Some(("#4c9aff", 0.25))
+  Fill n4 (15.00,10.00 48.00x8.00) r=0.00 fg=c15 bg=c0
+  Text n4 @(20.00,10.00) clip=(20.00,10.00 1.00x1.00) fg=#4c9aff bg=c0 mods= "■"
+  Text n4 @(22.00,10.00) clip=(22.00,10.00 1.00x1.00) fg=c15 bg=c0 mods= "A"
+  Text n4 @(25.00,10.00) clip=(25.00,10.00 1.00x1.00) fg=#ff8c42 bg=c0 mods= "■"
+  Text n4 @(27.00,10.00) clip=(27.00,10.00 1.00x1.00) fg=c15 bg=c0 mods= "B"
+  Text n4 @(30.00,10.00) clip=(30.00,10.00 1.00x1.00) fg=#eb5a5a bg=c0 mods= "┈"
+  Text n4 @(32.00,10.00) clip=(32.00,10.00 1.00x1.00) fg=c15 bg=c0 mods= "1"
+  Text n4 @(19.00,11.00) clip=(19.00,11.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(19.00,12.00) clip=(19.00,12.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(19.00,13.00) clip=(19.00,13.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(19.00,14.00) clip=(19.00,14.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(19.00,15.00) clip=(19.00,15.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(19.00,16.00) clip=(19.00,16.00 1.00x1.00) fg=c15 bg=c0 mods= "└"
+  Text n4 @(20.00,16.00) clip=(20.00,16.00 43.00x1.00) fg=c15 bg=c0 mods= "───────────────────────────────────────────"
+  Text n4 @(20.00,17.00) clip=(20.00,17.00 1.00x1.00) fg=c15 bg=c0 mods= "0"
+  Text n4 @(60.00,17.00) clip=(60.00,17.00 3.00x1.00) fg=c15 bg=c0 mods= "1.2"
+  Text n4 @(15.00,11.00) clip=(15.00,11.00 4.00x1.00) fg=c15 bg=c0 mods= "sort"
+  Text n4 @(15.00,14.00) clip=(15.00,14.00 4.00x1.00) fg=c15 bg=c0 mods= "json"
+  Fill n4 (20.00,11.10 28.67x0.80) r=0.00 fg=#4c9aff bg=#4c9aff
+  Fill n4 (20.00,12.10 32.25x0.80) r=0.00 fg=#ff8c42 bg=#ff8c42
+  Fill n4 (20.00,14.10 43.00x0.80) r=0.00 fg=#4c9aff bg=#4c9aff
+  Fill n4 (20.00,15.10 35.83x0.80) r=0.00 fg=#ff8c42 bg=#ff8c42
+  Path n4 cmds=10 fill=None stroke=Some(("#eb5a5a", 0.12))
+aria:
+  v=1 focus=null
+  application (15.00,2.00 80.00x24.00) id=0 label=""
+    application (15.00,2.00 50.00x20.00) id=1 label=""
+      group (15.00,2.00 48.00x20.00) id=2 label=""
+        img (15.00,2.00 48.00x8.00) id=3 label="line chart, 1 series\n5 points, min 3s, max 9s, last 4s\nlast 5: 3s 4s n/a 9s 4s"
+        img (15.00,10.00 48.00x8.00) id=4 label="bar chart, 2 series, 2 categories\nsort: A=0.8, B=0.9\njson: A=1.2, B=1\nreference line at 1"
+##### step 5: one bar value changed
+page: chart_live.thtml
+notices: (none)
+state: times=List(["3", "4", "-", "9", "4"]) bench=List(["{\"labels\":[\"sort\",\"json\"],\"name\":\"A\",\"values\":[0.8,1.4]}", "[0.9,1.0]"])
+grid:
+  size 80x24
+  ||
+  ||
+  |               9s│|
+  |                 │|
+  |                 │|
+  |               6s│|
+  |                 │|
+  |                 │|
+  |               3s│|
+  |                 └─────────────────────────────────────────────|
+  |                    ■ A  ■ B  ┈ 1|
+  |               sort│|
+  |                   │|
+  |                   │|
+  |               json│|
+  |                   │|
+  |                   └───────────────────────────────────────────|
+  |                    0                                       1.4|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  style 0: 0-79 fg=c15 bg=c0
+  style 1: 0-79 fg=c15 bg=c0
+  style 2: 0-79 fg=c15 bg=c0
+  style 3: 0-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
+  style 5: 0-79 fg=c15 bg=c0
+  style 6: 0-79 fg=c15 bg=c0
+  style 7: 0-79 fg=c15 bg=c0
+  style 8: 0-79 fg=c15 bg=c0
+  style 9: 0-79 fg=c15 bg=c0
+  style 10: 0-19 fg=c15 bg=c0 | 20-20 fg=#4c9aff bg=c0 | 21-24 fg=c15 bg=c0 | 25-25 fg=#ff8c42 bg=c0 | 26-29 fg=c15 bg=c0 | 30-30 fg=#eb5a5a bg=c0 | 31-79 fg=c15 bg=c0
+  style 11: 0-79 fg=c15 bg=c0
+  style 12: 0-79 fg=c15 bg=c0
+  style 13: 0-79 fg=c15 bg=c0
+  style 14: 0-79 fg=c15 bg=c0
+  style 15: 0-79 fg=c15 bg=c0
+  style 16: 0-79 fg=c15 bg=c0
+  style 17: 0-79 fg=c15 bg=c0
+  style 18: 0-79 fg=c15 bg=c0
+  style 19: 0-79 fg=c15 bg=c0
+  style 20: 0-79 fg=c15 bg=c0
+  style 21: 0-79 fg=c15 bg=c0
+  style 22: 0-79 fg=c15 bg=c0
+  style 23: 0-79 fg=c15 bg=c0
+display_list:
+  Fill n0 (0.00,0.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n0 (15.00,2.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n1 (15.00,2.00 50.00x20.00) r=0.00 fg=c15 bg=c0
+  Fill n2 (15.00,2.00 48.00x20.00) r=0.00 fg=c15 bg=c0
+  Fill n3 (15.00,2.00 48.00x8.00) r=0.00 fg=c15 bg=c0
+  Text n3 @(17.00,2.00) clip=(17.00,2.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(17.00,3.00) clip=(17.00,3.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(17.00,4.00) clip=(17.00,4.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(17.00,5.00) clip=(17.00,5.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(17.00,6.00) clip=(17.00,6.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(17.00,7.00) clip=(17.00,7.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(17.00,8.00) clip=(17.00,8.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n3 @(15.00,2.00) clip=(15.00,2.00 2.00x1.00) fg=c15 bg=c0 mods= "9s"
+  Text n3 @(15.00,5.00) clip=(15.00,5.00 2.00x1.00) fg=c15 bg=c0 mods= "6s"
+  Text n3 @(15.00,8.00) clip=(15.00,8.00 2.00x1.00) fg=c15 bg=c0 mods= "3s"
+  Text n3 @(17.00,9.00) clip=(17.00,9.00 1.00x1.00) fg=c15 bg=c0 mods= "└"
+  Text n3 @(18.00,9.00) clip=(18.00,9.00 45.00x1.00) fg=c15 bg=c0 mods= "─────────────────────────────────────────────"
+  Path n3 cmds=4 fill=None stroke=Some(("#4c9aff", 0.25))
+  Fill n4 (15.00,10.00 48.00x8.00) r=0.00 fg=c15 bg=c0
+  Text n4 @(20.00,10.00) clip=(20.00,10.00 1.00x1.00) fg=#4c9aff bg=c0 mods= "■"
+  Text n4 @(22.00,10.00) clip=(22.00,10.00 1.00x1.00) fg=c15 bg=c0 mods= "A"
+  Text n4 @(25.00,10.00) clip=(25.00,10.00 1.00x1.00) fg=#ff8c42 bg=c0 mods= "■"
+  Text n4 @(27.00,10.00) clip=(27.00,10.00 1.00x1.00) fg=c15 bg=c0 mods= "B"
+  Text n4 @(30.00,10.00) clip=(30.00,10.00 1.00x1.00) fg=#eb5a5a bg=c0 mods= "┈"
+  Text n4 @(32.00,10.00) clip=(32.00,10.00 1.00x1.00) fg=c15 bg=c0 mods= "1"
+  Text n4 @(19.00,11.00) clip=(19.00,11.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(19.00,12.00) clip=(19.00,12.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(19.00,13.00) clip=(19.00,13.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(19.00,14.00) clip=(19.00,14.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(19.00,15.00) clip=(19.00,15.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(19.00,16.00) clip=(19.00,16.00 1.00x1.00) fg=c15 bg=c0 mods= "└"
+  Text n4 @(20.00,16.00) clip=(20.00,16.00 43.00x1.00) fg=c15 bg=c0 mods= "───────────────────────────────────────────"
+  Text n4 @(20.00,17.00) clip=(20.00,17.00 1.00x1.00) fg=c15 bg=c0 mods= "0"
+  Text n4 @(60.00,17.00) clip=(60.00,17.00 3.00x1.00) fg=c15 bg=c0 mods= "1.4"
+  Text n4 @(15.00,11.00) clip=(15.00,11.00 4.00x1.00) fg=c15 bg=c0 mods= "sort"
+  Text n4 @(15.00,14.00) clip=(15.00,14.00 4.00x1.00) fg=c15 bg=c0 mods= "json"
+  Fill n4 (20.00,11.10 24.57x0.80) r=0.00 fg=#4c9aff bg=#4c9aff
+  Fill n4 (20.00,12.10 27.64x0.80) r=0.00 fg=#ff8c42 bg=#ff8c42
+  Fill n4 (20.00,14.10 43.00x0.80) r=0.00 fg=#4c9aff bg=#4c9aff
+  Fill n4 (20.00,15.10 30.71x0.80) r=0.00 fg=#ff8c42 bg=#ff8c42
+  Path n4 cmds=10 fill=None stroke=Some(("#eb5a5a", 0.12))
+aria:
+  v=1 focus=null
+  application (15.00,2.00 80.00x24.00) id=0 label=""
+    application (15.00,2.00 50.00x20.00) id=1 label=""
+      group (15.00,2.00 48.00x20.00) id=2 label=""
+        img (15.00,2.00 48.00x8.00) id=3 label="line chart, 1 series\n5 points, min 3s, max 9s, last 4s\nlast 5: 3s 4s n/a 9s 4s"
+        img (15.00,10.00 48.00x8.00) id=4 label="bar chart, 2 series, 2 categories\nsort: A=0.8, B=0.9\njson: A=1.4, B=1\nreference line at 1"
+##### step 6: both charts emptied
+page: chart_live.thtml
+notices: (none)
+state: times=List([]) bench=List([])
+grid:
+  size 80x24
+  ||
+  ||
+  |               no data|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  |                ┈ 1|
+  |               │|
+  |               │|
+  |               │|
+  |               │|
+  |               │|
+  |               └───────────────────────────────────────────────|
+  |                0                                             1|
+  ||
+  ||
+  ||
+  ||
+  ||
+  ||
+  style 0: 0-79 fg=c15 bg=c0
+  style 1: 0-79 fg=c15 bg=c0
+  style 2: 0-79 fg=c15 bg=c0
+  style 3: 0-79 fg=c15 bg=c0
+  style 4: 0-79 fg=c15 bg=c0
+  style 5: 0-79 fg=c15 bg=c0
+  style 6: 0-79 fg=c15 bg=c0
+  style 7: 0-79 fg=c15 bg=c0
+  style 8: 0-79 fg=c15 bg=c0
+  style 9: 0-79 fg=c15 bg=c0
+  style 10: 0-15 fg=c15 bg=c0 | 16-16 fg=#eb5a5a bg=c0 | 17-79 fg=c15 bg=c0
+  style 11: 0-79 fg=c15 bg=c0
+  style 12: 0-79 fg=c15 bg=c0
+  style 13: 0-79 fg=c15 bg=c0
+  style 14: 0-79 fg=c15 bg=c0
+  style 15: 0-79 fg=c15 bg=c0
+  style 16: 0-79 fg=c15 bg=c0
+  style 17: 0-79 fg=c15 bg=c0
+  style 18: 0-79 fg=c15 bg=c0
+  style 19: 0-79 fg=c15 bg=c0
+  style 20: 0-79 fg=c15 bg=c0
+  style 21: 0-79 fg=c15 bg=c0
+  style 22: 0-79 fg=c15 bg=c0
+  style 23: 0-79 fg=c15 bg=c0
+display_list:
+  Fill n0 (0.00,0.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n0 (15.00,2.00 80.00x24.00) r=0.00 fg=c15 bg=c0
+  Fill n1 (15.00,2.00 50.00x20.00) r=0.00 fg=c15 bg=c0
+  Fill n2 (15.00,2.00 48.00x20.00) r=0.00 fg=c15 bg=c0
+  Fill n3 (15.00,2.00 48.00x8.00) r=0.00 fg=c15 bg=c0
+  Text n3 @(15.00,2.00) clip=(15.00,2.00 7.00x1.00) fg=c15 bg=c0 mods= "no data"
+  Fill n4 (15.00,10.00 48.00x8.00) r=0.00 fg=c15 bg=c0
+  Text n4 @(16.00,10.00) clip=(16.00,10.00 1.00x1.00) fg=#eb5a5a bg=c0 mods= "┈"
+  Text n4 @(18.00,10.00) clip=(18.00,10.00 1.00x1.00) fg=c15 bg=c0 mods= "1"
+  Text n4 @(15.00,11.00) clip=(15.00,11.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,12.00) clip=(15.00,12.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,13.00) clip=(15.00,13.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,14.00) clip=(15.00,14.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,15.00) clip=(15.00,15.00 1.00x1.00) fg=c15 bg=c0 mods= "│"
+  Text n4 @(15.00,16.00) clip=(15.00,16.00 1.00x1.00) fg=c15 bg=c0 mods= "└"
+  Text n4 @(16.00,16.00) clip=(16.00,16.00 47.00x1.00) fg=c15 bg=c0 mods= "───────────────────────────────────────────────"
+  Text n4 @(16.00,17.00) clip=(16.00,17.00 1.00x1.00) fg=c15 bg=c0 mods= "0"
+  Text n4 @(62.00,17.00) clip=(62.00,17.00 1.00x1.00) fg=c15 bg=c0 mods= "1"
+  Path n4 cmds=10 fill=None stroke=Some(("#eb5a5a", 0.12))
+aria:
+  v=1 focus=null
+  application (15.00,2.00 80.00x24.00) id=0 label=""
+    application (15.00,2.00 50.00x20.00) id=1 label=""
+      group (15.00,2.00 48.00x20.00) id=2 label=""
+        img (15.00,2.00 48.00x8.00) id=3 label="line chart: no data"
+        img (15.00,10.00 48.00x8.00) id=4 label="bar chart: no data"
