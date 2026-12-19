@@ -241,7 +241,7 @@ export function main(log: Log): void {{
 "#,
         s = zeros(40, "\"q\"")
     );
-    let out = compile_full(&src);
+    let out = compile_full_noinline(&src);
     let ir = oxiscript_ir::print_module(&out.module);
     // only `neg` is all constants (a parenthesised literal and `- 2` are negated literals)
     assert_eq!(ir.matches("= array.const").count(), 1, "{ir}");

@@ -61,6 +61,8 @@ pub struct OptStats {
     pub borrowed_block_params: usize,
     /// Fact producers (stage 8.IR2 S5), filled by the driver after `optimize` ([`crate::facts::produce`]).
     pub facts: crate::facts::FactStats,
+    /// The small-function inliner (stage 8.Perf.2e), run first.
+    pub inline: crate::inline::InlineStats,
 }
 
 impl OptStats {
@@ -76,6 +78,7 @@ impl OptStats {
         self.array_literals += o.array_literals;
         self.borrowed_block_params += o.borrowed_block_params;
         self.facts.add(&o.facts);
+        self.inline.add(&o.inline);
     }
     /// Percentage of retain+release instructions removed.
     pub fn removed_percent(&self) -> f64 {
@@ -157,7 +160,19 @@ pub fn optimize(m: &mut Module, level: u8) -> OptStats {
 
 /// Optimise a module in place, optionally toggling 8.Perf.2d cursor inference.
 pub fn optimize_with_cursors(m: &mut Module, level: u8, cursors: bool) -> OptStats {
+    optimize_full(m, level, cursors, &crate::inline::InlineOptions::OFF)
+}
+
+/// Optimise a module in place with the small-function inliner (stage 8.Perf.2e) in front of the reference-count passes.
+pub fn optimize_with(m: &mut Module, level: u8, inl: &crate::inline::InlineOptions) -> OptStats {
+    optimize_full(m, level, level >= 1, inl)
+}
+
+fn optimize_full(m: &mut Module, level: u8, cursors: bool, inl: &crate::inline::InlineOptions) -> OptStats {
     let mut stats = OptStats::default();
+    if level >= 1 {
+        stats.inline = crate::inline::run(m, inl);
+    }
     let (r0, l0) = count_rc(m);
     stats.retains_before = r0;
     stats.releases_before = l0;

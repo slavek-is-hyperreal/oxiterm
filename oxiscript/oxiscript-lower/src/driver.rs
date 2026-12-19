@@ -75,6 +75,9 @@ pub struct Options {
     pub flags: LowerFlags,
     /// Record the IR origins of the emitted code in `CompileOutput::ir_origins` (8.IR2 S6; off by default, one more pass).
     pub record_origins: bool,
+    /// The small-function inliner (stage 8.Perf.2e, `opt_level >= 1`); **off** by default; `OXI_INLINE=N` switches it on
+    /// for callees of up to `N` instructions (`16` = [`InlineOptions::DEFAULT`](ir::inline::InlineOptions::DEFAULT)).
+    pub inline: ir::inline::InlineOptions,
 }
 
 impl Default for Options {
@@ -98,6 +101,7 @@ impl Default for Options {
             isolates: Vec::new(),
             flags: LowerFlags::default(),
             record_origins: false,
+            inline: ir::inline::InlineOptions::from_env(),
         }
     }
 }
@@ -1100,7 +1104,7 @@ fn compile_checked_one(ck: &mut Checked, src: &str, interfaces: &[Interface], op
         origins,
     } = lower_with_flags(ck, interfaces, opts.lower_all, opts.max_instantiations, opts.flags)?;
     let mut module = module;
-    let mut opt_stats = ir::opt::optimize(&mut module, opts.opt_level);
+    let mut opt_stats = ir::opt::optimize_with(&mut module, opts.opt_level, &opts.inline);
     if let (Some(fo), true) = (&opts.facts, opts.opt_level >= 1) {
         opt_stats.facts = ir::facts::produce(&mut module, *fo);
     }
