@@ -70,7 +70,7 @@ fn rig(page: &str) -> Rig {
     let src = Arc::new(Src(StdMutex::new(MemPageSource::new([("index.thtml", page)]))));
     let clock = FakeClock::new();
     let session = Arc::new(SessionState::new(1, Arc::new(clock.clone())));
-    *session.dims.write() = PtyDimensions::clamped(80, 24);
+    *session.dims.write() = PtyDimensions::clamped(80, 60);
     let p = src.resolve(None, "index.thtml", false).unwrap();
     let doc = src.load(&p, RenderMode::Tui).unwrap();
     let q = MemoryQueue::new(64);
@@ -129,7 +129,7 @@ const PAGE: &str = r#"<screen>
 <style>chart { width: 80; } .col { flex-direction: column; }</style>
 <box class="col">
 <chart id="times" type="line" series="times" label-key="when" unit="s" style="height: 8;"/>
-<chart id="bench" type="bar" orient="h" series="bench" names="A,B" ref="1" style="height: 12;"/>
+<chart id="bench" type="bar" orient="h" series="bench" names="A,B" ref="1" style="height: 34;"/>
 <chart id="spark" type="spark" series="spark" style="width: 10;"/>
 </box>
 </screen>"#;
@@ -259,6 +259,8 @@ fn live_update_cost_of_300_points_and_30_by_2_bars() {
     let b = time(&mut r, "300 points, one more point appended", "times", pts(301));
     let c = time(&mut r, "30x2 bars, first patch", "bench", bench(0.0));
     let d = time(&mut r, "30x2 bars, one value changed", "bench", bench(0.01));
+    let screen = r.screen();
+    assert!(screen.contains("bench_29") && screen.contains("bench_0") && !screen.contains("more"), "all 30 benchmarks are visible:\n{screen}");
     assert!(a.as_secs() < 30 && b.as_secs() < 30 && c.as_secs() < 30 && d.as_secs() < 30);
     let t = std::time::Instant::now();
     r.patch("times", pts(301));

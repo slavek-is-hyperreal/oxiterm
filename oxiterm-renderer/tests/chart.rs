@@ -149,6 +149,25 @@ fn bars_horizontal_golden() {
     assert!(r.rows().join("\n").contains("json_tokenize"));
 }
 
+fn thirty_by_two() -> String {
+    let a: Vec<String> = (0..30).map(|i| format!("{:.2}", 0.5 + f64::from((i * 7) % 11) / 8.0)).collect();
+    let b: Vec<String> = (0..30).map(|i| format!("{:.2}", 0.5 + f64::from((i * 5 + 3) % 11) / 8.0)).collect();
+    let l: Vec<String> = (0..30).map(|i| format!("bench_{i}")).collect();
+    format!(r#"<chart type="bar" orient="h" names="engine A,engine B" labels="{}" values="{};{}" ref="1" ref-label="parity" style="height: 34;"/>"#, l.join(","), a.join(","), b.join(","))
+}
+
+#[test]
+fn thirty_benchmarks_of_two_engines_fit_one_row_each() {
+    let r = render(&page(&thirty_by_two()), 40, 34);
+    check_golden("bars_30x2@40x34.txt", &r.snapshot());
+    let rows = r.rows().join("\n");
+    assert!(rows.contains("bench_0") && rows.contains("bench_29") && !rows.contains("more"), "{rows}");
+    assert!(rows.contains('▀') || rows.contains('▄'));
+    let (list, _, _) = dl_dump::render(&page(&thirty_by_two()), RenderMode::Gui, 40, 34);
+    let fills = list.items.iter().filter(|i| matches!(i, DisplayItem::Fill { fg, bg, .. } if fg == bg && matches!(fg, AnsiColor::TrueColor(..)))).count();
+    assert_eq!(fills, 60, "one rectangle per bar");
+}
+
 #[test]
 fn line_golden_uses_braille() {
     let r = render(&page(LINE), 40, 10);

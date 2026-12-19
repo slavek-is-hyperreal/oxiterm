@@ -191,9 +191,9 @@ pub fn spec_from_attrs(attrs: &[(String, String)], kind: Option<&str>) -> Result
     let mut data = ChartData::default();
     if let Some(v) = get("values") {
         let mut raw = Vec::new();
-        for part in v.split(';') {
+        for part in v.split(';').take(MAX_SERIES * 2) {
             let mut vals = Vec::new();
-            for tok in part.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()) {
+            for tok in part.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()).take(MAX_POINTS * 4) {
                 let f = match tok.parse::<f64>() {
                     Ok(f) => f,
                     Err(_) if matches!(tok.to_ascii_lowercase().as_str(), "-" | "n/a" | "nan" | "null") => f64::NAN,
@@ -429,6 +429,8 @@ pub struct PBar {
     pub series: u8,
     /// Grows to the right (otherwise up).
     pub horizontal: bool,
+    /// Compact pairs (two series in one row): 1 = the upper half of the row, 2 = the lower half, 0 = the whole row.
+    pub half: u8,
 }
 
 /// A polyline of one series, `(x, y)` in `0..=1` of the plot (`y = 1` is the top), broken at gaps.
@@ -638,7 +640,7 @@ fn plan_bar_v(spec: &ChartSpec, p: &mut Plan, lo: f64, hi: f64) {
         for (j, ser) in d.series.iter().enumerate() {
             let Some(len) = ser.values.get(g).and_then(|v| bar_len(*v, lo, hi)) else { continue };
             let x0 = (gx + j * bw) as f32;
-            p.bars.push(PBar { x0, x1: x0 + bw as f32, y0: base - (len * plot_h as f64) as f32, y1: base, series: j as u8, horizontal: false });
+            p.bars.push(PBar { x0, x1: x0 + bw as f32, y0: base - (len * plot_h as f64) as f32, y1: base, series: j as u8, horizontal: false, half: 0 });
         }
         if has_labels {
             if let Some(l) = d.labels.get(g) {
@@ -685,17 +687,21 @@ fn plan_bar_h(spec: &ChartSpec, p: &mut Plan, lo: f64, hi: f64) {
     let n = d.series.iter().map(|s| s.values.len()).max().unwrap_or(0);
     let s = d.series.len().max(1);
     let gap = usize::from(s >= 2 && plot_h >= n * s + n.saturating_sub(1));
-    let cap = if gap == 1 { n } else { (plot_h / s).max(1) };
+    // Two series that do not fit one row each share a row (upper and lower half block): 30 benchmarks of
+    // two engines take 30 rows.
+    let compact = s == 2 && gap == 0 && plot_h < n * s;
+    let per = if compact { 1 } else { s };
+    let cap = if gap == 1 { n } else { (plot_h / per).max(1) };
     let shown = n.min(cap);
     for g in 0..shown {
-        let gy = plot_y + g * (s + gap);
+        let gy = plot_y + g * (per + gap);
         if let Some(l) = d.labels.get(g) {
             put(p, 0, gy as i32, fit(l, label_w), Role::Text);
         }
         for (j, ser) in d.series.iter().enumerate() {
             let Some(len) = ser.values.get(g).and_then(|v| bar_len(*v, lo, hi)) else { continue };
-            let y0 = (gy + j) as f32;
-            p.bars.push(PBar { x0: plot_x as f32, x1: plot_x as f32 + (len * plot_w as f64) as f32, y0, y1: y0 + 1.0, series: j as u8, horizontal: true });
+            let y0 = if compact { gy as f32 } else { (gy + j) as f32 };
+            p.bars.push(PBar { x0: plot_x as f32, x1: plot_x as f32 + (len * plot_w as f64) as f32, y0, y1: y0 + 1.0, series: j as u8, horizontal: true, half: if compact { 1 + j as u8 } else { 0 } });
         }
     }
     if n > shown {
@@ -907,7 +913,8 @@ pub fn paint_cells(spec: &ChartSpec, title: Option<&str>, ox: i32, oy: i32, w: u
             }
         }
     }
-    for b in &p.bars {
+    paint_compact_pairs(spec, &p, ox, oy, buf);
+    for b in p.bars.iter().filter(|b| b.half == 0) {
         let col = series_color(spec, usize::from(b.series));
         if b.horizontal {
             for r in b.y0 as i32..b.y1.ceil() as i32 {
@@ -939,6 +946,44 @@ pub fn paint_cells(spec: &ChartSpec, title: Option<&str>, ox: i32, oy: i32, w: u
     }
     if braille && pw > 0 && ph > 0 {
         paint_braille(spec, &p, ox, oy, buf);
+    }
+}
+
+/// Bars drawn as pairs (two series in one row): the upper half is series 0, the lower half series 1;
+/// a cell takes `▀`/`▄`/`█`-like halves with the two series colours as foreground and background.
+fn paint_compact_pairs(spec: &ChartSpec, p: &Plan, ox: i32, oy: i32, buf: &mut CellBuffer) {
+    let mut rows: std::collections::BTreeMap<i32, [Option<f32>; 2]> = std::collections::BTreeMap::new();
+    for b in p.bars.iter().filter(|b| b.half != 0) {
+        rows.entry(b.y0 as i32).or_default()[usize::from(b.half - 1)] = Some(b.x1 - b.x0);
+    }
+    let plot_x = i32::from(p.plot.0);
+    let (c0, c1) = (series_color(spec, 0), series_color(spec, 1));
+    for (y, [a, b]) in rows {
+        let (la, lb) = (a.map_or(0, |v| v.round() as i32), b.map_or(0, |v| v.round() as i32));
+        for c in 0..la.max(lb) {
+            let (ina, inb) = (c < la, c < lb);
+            let idx = (oy + y) as usize * buf.width as usize + (ox + plot_x + c) as usize;
+            if oy + y < 0 || ox + plot_x + c < 0 || oy + y >= i32::from(buf.height) || ox + plot_x + c >= i32::from(buf.width) {
+                continue;
+            }
+            let cell = &mut buf.cells[idx];
+            cell.skip = false;
+            match (ina, inb) {
+                (true, true) => {
+                    cell.ch = '▀';
+                    cell.fg = c0;
+                    cell.bg = c1;
+                }
+                (true, false) => {
+                    cell.ch = '▀';
+                    cell.fg = c0;
+                }
+                _ => {
+                    cell.ch = '▄';
+                    cell.fg = c1;
+                }
+            }
+        }
     }
 }
 
@@ -1060,7 +1105,7 @@ pub fn gui_items(spec: &ChartSpec, node: NodeId, x: f32, y: f32, w: f32, h: f32,
         }
         // a small gap between neighbours: the bar is slightly narrower than its slot
         let inset = if b.horizontal { 0.0 } else { 0.1 };
-        let rect = if b.horizontal { RectF::new(x + b.x0, y + b.y0 + 0.1, bw, bh - 0.2) } else { RectF::new(x + b.x0 + inset, y + b.y0, bw - 2.0 * inset, bh) };
+        let rect = if b.half != 0 { RectF::new(x + b.x0, y + b.y0 + if b.half == 2 { 0.5 } else { 0.0 }, bw, bh / 2.0) } else if b.horizontal { RectF::new(x + b.x0, y + b.y0 + 0.1, bw, bh - 0.2) } else { RectF::new(x + b.x0 + inset, y + b.y0, bw - 2.0 * inset, bh) };
         out.push(DisplayItem::Fill { node, rect, radius: 0.0, fg: c, bg: c });
     }
     let (px, py, pw, ph) = p.plot;

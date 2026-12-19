@@ -230,6 +230,9 @@ fn aria_node(
     // A table cell takes its name from `alt` (the full text of a cut cell); its text child is exposed as a child.
     let mut label = if node.attrs.table_role.is_some() {
         node.attrs.alt.clone().unwrap_or_default()
+    } else if node.attrs.chart.is_some() {
+        // U.Chart: the accessible name is the numbers of the chart
+        n.label.clone()
     } else if matches!(node.tag, NodeTag::Box | NodeTag::Screen | NodeTag::For) {
         String::new()
     } else {
@@ -454,6 +457,14 @@ impl AriaCache {
             Self::put_str(out, &node.attrs.name);
             Self::put_str(out, &node.attrs.alt);
             Self::put_str(out, &node.attrs.input_type);
+            // U.Chart: the label is built from the data, so the data is part of the key
+            match node.attrs.chart.as_deref() {
+                None => out.push(0),
+                Some(c) => {
+                    out.push(1);
+                    Self::put_str(out, &Some(oxiterm_renderer::chart::text_summary(c, node.attrs.alt.as_deref())));
+                }
+            }
             out.push(node.attrs.event_htmx.is_some() as u8);
             out.push((node.style.position == oxiterm_proto::style::Position::Fixed) as u8);
             match layout.clips.get(&id) {
@@ -898,6 +909,22 @@ mod tests {
         let json = build_aria_json(&doc, &layout, None, (0, 0), (0, 0));
         assert!(json.contains(r#""role":"row""#) && json.contains(r#""action":true"#));
         assert!(!json.contains(r#""action":false"#), "action is only sent when true");
+    }
+
+    #[test]
+    fn a_chart_is_an_image_named_by_its_numbers_and_the_cache_follows_the_data() {
+        let src = r#"<screen><chart id="c" type="bar" names="A" labels="x,y" values="1,2" unit="ms" alt="Build times" style="width: 30; height: 8;"/></screen>"#;
+        let (mut doc, layout) = aria_fixture(src);
+        let mut cache = AriaCache::default();
+        let before = cache.json(&doc, &layout, None, (0, 0), (0, 0)).to_string();
+        assert!(before.contains(r#""role":"img""#) && before.contains("Build times") && before.contains("y: 2ms"), "{before}");
+        let id = doc.arena.iter().find(|(_, n)| n.attrs.chart.is_some()).map(|(i, _)| i).unwrap();
+        let spec = doc.arena.get_mut(id).unwrap().attrs.chart.as_deref_mut().unwrap();
+        spec.data.series[0].values[1] = oxiterm_proto::dom::ChartNum::new(7.0);
+        let after = cache.json(&doc, &layout, None, (0, 0), (0, 0)).to_string();
+        assert!(after.contains("y: 7ms") && !after.contains("y: 2ms"), "a data change must not be served from the cache: {after}");
+        let text = render_linear_fallback(&doc);
+        assert!(text.contains("x: 1ms") && text.contains("y: 7ms"), "{text}");
     }
 
     #[test]

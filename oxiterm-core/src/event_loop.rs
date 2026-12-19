@@ -6484,6 +6484,30 @@ mod tests {
     }
 
     #[test]
+    fn test_a5_teletype_prints_a_chart_as_numbers_and_does_not_reprint_on_every_patch() {
+        let src = r#"<box style="flex-direction: column; width: 60;"><text>Builds</text><chart type="line" series="t" unit="s" alt="Build times" style="height: 6;"/></box>"#;
+        let (mut el, session, out) = a5_loop(src);
+        let first = take(&out);
+        assert!(first.contains("Builds") && first.contains("no data"), "{first}");
+        let patch = |el: &mut EventLoop, vals: &[&str], at: u64| {
+            session.state.write().set("t".into(), crate::state::StateValue::List(vals.iter().map(|s| s.to_string()).collect()));
+            el.handle_event(InputEvent::StatePatched, crate::clock::MonoTime::from_millis(at));
+            el.tick(crate::clock::MonoTime::from_millis(at + 40));
+        };
+        patch(&mut el, &["3", "4", "9"], 20_000);
+        let printed = take(&out);
+        assert!(printed.contains("3 points, min 3s, max 9s, last 9s"), "the numbers reach the paper: {printed}");
+        // a patch right after the print is held back (unsolicited prints keep their gap), and an unchanged one prints nothing
+        patch(&mut el, &["3", "4", "9", "5"], 20_100);
+        assert_eq!(take(&out), "", "no reprint inside the gap");
+        patch(&mut el, &["3", "4", "9", "5"], 60_000);
+        let later = take(&out);
+        assert!(later.contains("4 points"), "{later}");
+        patch(&mut el, &["3", "4", "9", "5"], 90_000);
+        assert_eq!(take(&out), "", "an unchanged chart is not printed again");
+    }
+
+    #[test]
     fn test_a5_teletype_numbered_choices_input_and_reprint() {
         let src = r#"
 <box style="flex-direction: column; width: 60; height: 12;">
