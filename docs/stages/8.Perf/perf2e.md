@@ -112,7 +112,7 @@ All with the default (inliner off) unless noted; the remote runs are the one-off
 | same with `OXI_OWNERSHIP=1 OXI_SLOTCHECK=1` | 141 passed, 0 failed |
 | same with strict **and `OXI_INLINE=16`** | all pass except `fuel_cost_t7::t7_units_equal_the_recorded_cost_table_v2_numbers` (`awfy_richards` opt 1: 172,794,187 vs the recorded 172,794,629 units): that test pins the recorded fuel numbers of the compiler without the inliner, so it moves when the inliner is on by design; it passes in the default configuration |
 | `cargo clippy -D warnings` (ir, lower, wasm, native, cli, all targets) | clean (7 lints in `inline.rs` fixed, test files take the repo's usual `#![allow(clippy::pedantic, clippy::nursery)]`) |
-| `scripts/oxiscript-gate.sh quick`, `node scripts/check-docs.mjs` | GATE_QUICK |
+| `scripts/oxiscript-gate.sh quick`, `node scripts/check-docs.mjs` | `gate quick` (local): every crate, targets-web and clippy green except one test: `oxiscript-cli` `servers_g3::an_idle_server_does_not_use_up_the_run_time_limit` failed once (`Connection refused` on the server's port while the machine was loaded by another session's builds); it passed 3 of 3 reruns alone and the same package passed in the remote debug, release and strict runs, so it is a timing flake of a localhost server test, unrelated to this slice (the inliner is off by default). `check-docs`: ok |
 
 ## 6. Compile time
 
