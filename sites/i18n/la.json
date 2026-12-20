@@ -49,7 +49,8 @@
     "sites": {
       "home": "slavekm.pl",
       "oxiui": "OxiUI",
-      "oxiscript": "OxiScript"
+      "oxiscript": "OxiScript",
+      "koval": "KOVAL"
     },
     "notFound": {
       "title": "Non inventum",
@@ -133,6 +134,10 @@
       "next": {
         "title": "Plura venient",
         "text": "Locus pro operibus futuris."
+      },
+      "koval": {
+        "text": "Builds a program for the exact CPU of your machine. Its compiler plugin SWARog makes AVX2 code run on older CPUs, with every replaced instruction checked bit for bit.",
+        "cta": "Open KOVAL"
       }
     },
     "latinNote": "[LOCUS VACUUS: brevis nota neutra, a domino scribenda, cur haec pagina etiam Latine loquatur.]",
@@ -146,7 +151,8 @@
       "hint": "Tabulam incepti preme ut aperiatur, iterum preme ut claudatur.",
       "tag": {
         "oxiui": "Interfacies pro terminalibus, navigatris et WebAssembly",
-        "oxiscript": "Lingua typis instructa in WebAssembly compilata"
+        "oxiscript": "Lingua typis instructa in WebAssembly compilata",
+        "koval": "Hardware-aware builds, exact instruction lowering"
       },
       "closed": "aperi",
       "opened": "claude"

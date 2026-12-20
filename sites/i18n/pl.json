@@ -49,7 +49,8 @@
     "sites": {
       "home": "slavekm.pl",
       "oxiui": "OxiUI",
-      "oxiscript": "OxiScript"
+      "oxiscript": "OxiScript",
+      "koval": "KOVAL"
     },
     "notFound": {
       "title": "Nie znaleziono",
@@ -68,7 +69,7 @@
         "desc": "Strona domowa z projektami OxiUI i OxiScript.",
         "hero": {
           "title": "slavekm.pl",
-          "lead": "Dwa otwarte projekty: OxiUI, język interfejsu dla terminali, przeglądarek i WebAssembly, oraz OxiScript, typowany język kompilowany do WebAssembly."
+          "lead": "Trzy otwarte projekty: OxiUI, język interfejsu dla terminali, przeglądarek i WebAssembly; OxiScript, typowany język kompilowany do WebAssembly; oraz KOVAL, serwer budujący programy pod procesor, który masz."
         },
         "blocks": [
           {
@@ -133,6 +134,10 @@
       "next": {
         "title": "Więcej wkrótce",
         "text": "Miejsce na przyszłe projekty."
+      },
+      "koval": {
+        "text": "Buduje program pod dokładnie ten procesor, który masz. Jego wtyczka do kompilatora, SWARog, sprawia, że kod z AVX2 działa na starszych procesorach, a każda zamieniona instrukcja jest sprawdzona bit w bit.",
+        "cta": "Otwórz KOVAL"
       }
     },
     "latinNote": "[DO UZUPEŁNIENIA: krótka, neutralna notka napisana przez właściciela, dlaczego ta strona mówi także po łacinie.]",
@@ -146,7 +151,8 @@
       "hint": "Kliknij kartę projektu, aby ją otworzyć, kliknij ponownie, aby zamknąć.",
       "tag": {
         "oxiui": "Interfejs dla terminali, przeglądarek i WebAssembly",
-        "oxiscript": "Typowany język kompilowany do WebAssembly"
+        "oxiscript": "Typowany język kompilowany do WebAssembly",
+        "koval": "Buildy pod sprzęt, dokładna zamiana instrukcji"
       },
       "closed": "otwórz",
       "opened": "zamknij"

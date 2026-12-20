@@ -221,7 +221,7 @@ function home(ctx) {
     return `<box style="flex-direction: column;${mobile ? '' : ' flex: 1; margin-right: 1;'}">${closed}${open}</box>`;
   };
   const next = `<box style="flex-direction: column;${mobile ? '' : ' flex: 1;'}"><box class="s-pc" style="border-color: ${pal.line};">${text('s-pt', t('home.cards.next.title'), `fg: ${pal.muted};`)}${text('dim', t('home.cards.next.text'), 'margin-top: 0;')}</box></box>`;
-  parts.push(mobile ? card('oxiui') + card('oxiscript') + next : row(card('oxiui') + card('oxiscript') + next, 'align-items: flex-start;'));
+  parts.push(mobile ? card('oxiui') + card('oxiscript') + card('koval') + next : row(card('oxiui') + card('oxiscript') + card('koval') + next, 'align-items: flex-start;'));
 
   // Everything after the project cards on the page (source code and support, notes) is rendered by the generic code.
   const blocks = page.blocks || [];
