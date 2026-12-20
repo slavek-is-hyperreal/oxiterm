@@ -1,8 +1,12 @@
 # Stage 8.Perf.2f - fuel cost of std sort and regex compilation
 
-Date: 2026-12-20. Status: in review. Two roadmap goals, both in fuel (deterministic, D-48): (1) sorting 30,000 `i32` with `std/array` within the default 10M budget (BS07), (2) compiling a regex pattern at least 4x cheaper per byte (RE-13). **Result: (2) is met for literal text (5.6x) and not for patterns made of classes, groups and quantifiers (1.9x to 2.4x; 1.2x for an e-mail pattern); (1) is not reached and nothing was changed there.** Both limits come from the same two prices of the generated code, measured below, that belong to later 8.Perf slices.
+Date: 2026-12-20. Status: in review (gate: section 7). Two roadmap goals, both in fuel (deterministic, D-48): (1) sorting 30,000 `i32` with `std/array` within the default 10M budget (BS07), (2) compiling a regex pattern at least 4x cheaper per byte (RE-13). **Result: (2) is met for literal text (5.6x) and not for patterns made of classes, groups and quantifiers (1.9x to 2.4x; 1.2x for an e-mail pattern); (1) is not reached and nothing was changed there.** Both limits come from the same two prices of the generated code, measured below, that belong to later 8.Perf slices.
 
 Units: fuel as `Runtime::last_fuel_used` in the lower test harness reports it (`perf2f_fuel.rs`). `oxi run --verbose` prints a larger count for the same program today (about 1.3x for regex compilation, 2x for the sort); that gap was observed and not investigated (open question, section 6). Wall time was not measured: fuel is the goal of this slice and the change only removes work.
+
+## 0. What `oxi run` says (the budget users actually meet)
+
+`oxi run --verbose` (wasmi fuel, default budget 10M) on the same programs: generating 30,000 `i32` costs 4.4M; generate + `sortI32` 36.7M (the program is stopped at the default 10M and runs to completion from about 18.1M of `--fuel` for the sort alone, a boundary seen with 17.96M ok / 18.1M not, because wasmi charges regions); so BS07 is not met in this unit either (about 1.2k per element, 3.7x over). Regex in the same unit: patterns of 4,000 bytes of literal text, 4,800 bytes of `a+b?c*`, 3,600 bytes of `[a-z]+\d{2}x` and 400 groups of `(?:foo|bar)baz` all compile within the default 10M (before: about 1,900 literal bytes), the limit now being `MAX_NFA_STATES` (4096), not fuel. The gap between the two units is not understood (section 6).
 
 ## 1. Where the fuel goes (measured, micro programs in a 100,000-iteration loop)
 
@@ -95,4 +99,11 @@ No calibration table, fuel meter or pinned compiler number changed.
 
 ## 7. Gate
 
-See the final report of the slice (commands and results).
+Run on the local machine through `kq` (the remote host had too little disk), release and debug, `oxiscript-lower`:
+
+* `cargo test --release -p oxiscript-lower --test perf2f_fuel --test perf2f_regex_diff --test std_regex --test bad_actor_std_regex`: 4 + 1 (1 ignored: the BS07 goal) + 11 + 6 passed.
+* the same with `OXI_OWNERSHIP=1 OXI_SLOTCHECK=1`: all passed.
+* debug (`perf2f_regex_diff`, `std_regex`, `bad_actor_std_regex`): 1 + 11 + 6 passed.
+* `cargo test --release -p oxiscript-check --test std_lib`: 6 passed.
+* `cargo clippy -p oxiscript-lower --all-targets --no-deps -- -D warnings` (1.100.1): clean. `node scripts/check-docs.mjs`: ok.
+* Not run: the whole-package suites of the other crates (the change is one std module plus tests), `oxiscript-native` `fuel_d48` (uses `std/regex`; fuel parity only, not pinned numbers), `rb.sh`.
