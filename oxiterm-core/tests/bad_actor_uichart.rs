@@ -13,7 +13,6 @@ use oxiterm_core::events::EventBus;
 use oxiterm_core::loop_io::{LoopHandles, LoopHost, MemoryQueue};
 use oxiterm_core::page_source::{MemPageSource, PageError, PageRef, PageSource};
 use oxiterm_core::session_state::{PtyDimensions, SessionState};
-use oxiterm_proto::dom::NodeId;
 use oxiterm_proto::input::{AppPatch, InputEvent, KeyModifiers, MouseAction, MouseButton, MouseInput};
 use oxiterm_proto::style::RenderMode;
 use oxiterm_renderer::{CellBuffer, FrameSink, THTMLDocument};
@@ -107,15 +106,6 @@ impl Rig {
         self.el.handle_event(InputEvent::PushPatch(AppPatch(serde_json::json!({ key: items }))), t);
         self.tick(30);
         self.tick(30);
-    }
-    fn chart(&self, id: &str) -> NodeId {
-        self.el.doc.arena.iter().find(|(_, n)| n.attrs.id.as_deref() == Some(id) && n.attrs.chart.is_some()).map(|(i, _)| i).unwrap()
-    }
-    fn data(&self, id: &str) -> oxiterm_proto::dom::ChartData {
-        self.el.doc.arena.get(self.chart(id)).unwrap().attrs.chart.as_ref().unwrap().data.clone()
-    }
-    fn values(&self, id: &str, series: usize) -> Vec<Option<f64>> {
-        self.data(id).series[series].values.iter().map(|v| v.get()).collect()
     }
     fn live_nodes(&self) -> usize {
         self.el.doc.arena.iter().count()

@@ -137,7 +137,7 @@ fn a_chart_partly_above_or_left_of_the_screen_does_not_panic() {
 #[test]
 fn huge_boxes_and_numbers_stay_in_the_wire_limits() {
     let many: String = (0..2000).map(|i| if i % 3 == 2 { "-,".into() } else { format!("{}e{},", i % 9, i % 15) }).collect();
-    let eight = vec![many.as_str(); 8].join(";");
+    let eight = [many.as_str(); 8].join(";");
     for kind in ["bar", "line"] {
         let s = spec(kind, &[("values", &eight), ("ref", "-1e15"), ("labels", &"x,".repeat(2000))]);
         for (w, h) in [(65535.0, 65535.0), (512.0, 256.0), (f32::INFINITY, 1e30), (80.5, 12.7)] {
