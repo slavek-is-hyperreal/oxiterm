@@ -486,16 +486,27 @@ fn range_of(spec: &ChartSpec) -> Option<(f64, f64)> {
             hi = 1.0;
         }
     }
-    if let Some(m) = spec.min.and_then(ChartNum::get) {
+    let (fixed_lo, fixed_hi) = (spec.min.and_then(ChartNum::get), spec.max.and_then(ChartNum::get));
+    if let Some(m) = fixed_lo {
         lo = m;
     }
-    if let Some(m) = spec.max.and_then(ChartNum::get) {
+    if let Some(m) = fixed_hi {
         hi = m;
     }
     if hi <= lo {
-        let d = (lo.abs() * 0.05).max(0.5);
-        lo -= d;
-        hi += d;
+        // A flat range, or one fixed bound beyond all the data (`min` above it, `max` below it):
+        // widen it away from the fixed bound, never past it, so the scale cannot turn over
+        // (BA-UC-01: a value below `min` was drawn as a full bar).
+        let d = (lo.abs().max(hi.abs()) * 0.05).max(0.5);
+        match (fixed_lo, fixed_hi) {
+            (Some(_), None) => hi = lo + 2.0 * d,
+            (None, Some(_)) => lo = hi - 2.0 * d,
+            _ => {
+                let mid = (lo + hi) / 2.0;
+                lo = mid - d;
+                hi = mid + d;
+            }
+        }
     }
     Some((lo, hi))
 }
