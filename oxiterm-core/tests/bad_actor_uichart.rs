@@ -174,8 +174,74 @@ fn a_static_chart_in_a_for_template_is_drawn() {
     assert_eq!(r.screen().matches('█').count(), 2, "{}", r.screen());
 }
 
+#[test]
+fn nested_for_does_not_multiply() {
+    let mut r = rig(r#"<screen><box style="flex-direction: column; width: 40; height: 30;"><for each="a"><box style="flex-direction: column;"><for each="b"><text>{item}</text></for></box></for></box></screen>"#);
+    let items: Vec<serde_json::Value> = (0..10).map(|i| serde_json::json!(format!("i{i}"))).collect();
+    r.patch("a", items.clone());
+    let mut last = r.live_nodes();
+    let mut steps = Vec::new();
+    for _ in 0..6 {
+        r.patch("b", items.clone());
+        steps.push(r.live_nodes() - last);
+        last = r.live_nodes();
+    }
+    println!("nodes added per push: {steps:?}\n{}", r.screen());
+    assert!(steps.iter().all(|s| *s <= 400), "a 10 x 10 list adds {steps:?} nodes per push");
+}
 
+#[test]
+#[ignore = "measurement"]
+fn measure_for_growth() {
+    let mut r = rig(r#"<screen><box style="flex-direction: column; width: 80; height: 40; overflow-y: scroll;"><for each="log"><text>{item}</text></for></box></screen>"#);
+    let items: Vec<serde_json::Value> = (0..200).map(|i| serde_json::json!(format!("   Compiling crate-{i} v0.0.0"))).collect();
+    let rss = || std::fs::read_to_string("/proc/self/statm").unwrap().split(' ').nth(1).unwrap().parse::<u64>().unwrap() * 4096;
+    r.patch("log", items.clone());
+    for round in 0..4 {
+        let (n0, m0, t0) = (r.live_nodes(), rss(), std::time::Instant::now());
+        for _ in 0..250 {
+            r.patch("log", items.clone());
+        }
+        println!("round {round}: {} nodes/push, {} bytes RSS/push, {:?}/push, node struct {} B", (r.live_nodes() - n0) / 250, (rss() - m0) / 250, t0.elapsed() / 250, std::mem::size_of::<oxiterm_proto::dom::Node>());
+    }
+}
 
+/// Random patches of charts in boxes of odd sizes, several per frame: no panic and (debug builds
+/// cross-check it) every incremental layout equals a rebuild.
+#[test]
+fn random_chart_patches_keep_the_session_sound() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut rnd = move |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    for case in 0..12 {
+        let (w, h) = ([1, 5, 12, 20, 80, 300][rnd(6) as usize], [1, 3, 4, 5, 6, 40][rnd(6) as usize]);
+        let kind = ["bar", "line", "spark"][case % 3];
+        let orient = ["h", "v"][rnd(2) as usize];
+        let top = rnd(6) as i64 - 3;
+        let mut r = rig(&format!(
+            r#"<screen><box style="flex-direction: column; width: 60; height: 20; overflow-y: scroll;"><chart id="c" type="{kind}" orient="{orient}" series="s" label-key="l" ref="{top}" unit="ms" style="width: {w}; height: {h};"/><for each="l"><text>{{item}}</text></for><table rows="t"><tr><th>a</th></tr></table></box></screen>"#
+        ));
+        let vals = ["NaN", "inf", "-inf", "5e-324", "-5e-324", "1e308", "-0", "0", "1e15", "-1e15", "3", "-7.5", "x", "", "-", "[1,2,null,\"4\"]", "{\"name\":\"\\u001b[31mA\\u202e\",\"values\":[1e999,2],\"labels\":[\"\\u0007\",{\"a\":1}]}", "{bad", "[]", "1,2;3 4"];
+        for _ in 0..40 {
+            for _ in 0..=rnd(3) {
+                let items: Vec<serde_json::Value> = (0..rnd(40)).map(|_| serde_json::json!(vals[rnd(vals.len() as u64) as usize])).collect();
+                let key = ["s", "l", "t"][rnd(3) as usize];
+                let t = MonoTime::from_duration(Duration::from_millis(r.now));
+                r.el.handle_event(InputEvent::PushPatch(AppPatch(serde_json::json!({ key: items }))), t);
+            }
+            if rnd(3) == 0 {
+                let t = MonoTime::from_duration(Duration::from_millis(r.now));
+                r.el.handle_event([InputEvent::ScrollDown, InputEvent::ScrollUp][rnd(2) as usize].clone(), t);
+            }
+            r.tick(30);
+            assert!(!r.screen().chars().any(|c| c != '\n' && (c.is_control() || ('\u{202a}'..='\u{202e}').contains(&c))), "{:?}", r.screen());
+        }
+    }
+}
 
 fn at_limit(kind: usize) {
     let n = oxiterm_renderer::parser::thtml::MAX_NESTING_DEPTH as usize;
@@ -198,4 +264,23 @@ fn at_limit(kind: usize) {
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// Pages at the nesting limit go through the whole loop (cascade, expansion, layout, focus, render)
+/// on a 2 MiB stack, the size a session thread gets.
+#[test]
+fn depth_limit_for() {
+    at_limit(0);
+}
+#[test]
+fn depth_limit_table() {
+    at_limit(1);
+}
+#[test]
+fn depth_limit_chart() {
+    at_limit(2);
+}
+#[test]
+fn depth_limit_plain() {
+    at_limit(3);
 }

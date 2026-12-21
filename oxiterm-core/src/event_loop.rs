@@ -1419,25 +1419,28 @@ impl EventLoop {
     ///
     /// Called at session start and after every state mutation that may affect a For node.
     pub fn expand_all_for_nodes(&mut self) {
-        let for_ids: Vec<NodeId> = self.doc.arena.iter()
-            .filter(|(_, n)| n.tag == oxiterm_proto::dom::NodeTag::For)
-            .map(|(id, _)| id)
-            .collect();
-
-        let any_for = !for_ids.is_empty();
-        for for_id in for_ids {
-            let each_key = self.doc.arena.get(for_id)
-                .and_then(|n| n.attrs.each.as_deref());
-            if let Some(key) = each_key {
-                let list = match self.session.state.read().get(&key) {
-                    Some(crate::state::StateValue::List(l)) => l.clone(),
-                    _ => Vec::new(),
-                };
-                if let Err(e) = crate::expand::expand_for_node(
-                    &mut self.doc, for_id, &list, &mut self.for_template_cache
-                ) {
-                    tracing::warn!("expand_all_for_nodes: expand_for_node failed for {:?}: {}", for_id, e);
+        // Only the `<for>` nodes in the tree, top-down, expanding each before visiting its new
+        // items (a nested `<for>` in a fresh item expands in the same pass). Walking the arena
+        // instead also re-expanded detached templates and the `<for>` nodes of every earlier
+        // generation of items, so a nested list grew by 1000 nodes more on every push (BA-UC-07).
+        let mut any_for = false;
+        let mut stack = vec![self.doc.root];
+        while let Some(id) = stack.pop() {
+            let Some(node) = self.doc.arena.get(id) else { continue };
+            if node.tag == oxiterm_proto::dom::NodeTag::For {
+                any_for = true;
+                if let Some(key) = node.attrs.each.clone() {
+                    let list = match self.session.state.read().get(&key) {
+                        Some(crate::state::StateValue::List(l)) => l.clone(),
+                        _ => Vec::new(),
+                    };
+                    if let Err(e) = crate::expand::expand_for_node(&mut self.doc, id, &list, &mut self.for_template_cache) {
+                        tracing::warn!("expand_all_for_nodes: expand_for_node failed for {:?}: {}", id, e);
+                    }
                 }
+            }
+            if let Some(node) = self.doc.arena.get(id) {
+                stack.extend(node.children.iter().rev().copied());
             }
         }
         if any_for {
