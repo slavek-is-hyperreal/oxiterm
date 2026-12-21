@@ -2,11 +2,13 @@
 
 Date: 2026-12-20. Status: in review (gate: section 7). Two roadmap goals, both in fuel (deterministic, D-48): (1) sorting 30,000 `i32` with `std/array` within the default 10M budget (BS07), (2) compiling a regex pattern at least 4x cheaper per byte (RE-13). **Result: (2) is met for literal text (5.6x) and not for patterns made of classes, groups and quantifiers (1.9x to 2.4x; 1.2x for an e-mail pattern); (1) is not reached and nothing was changed there.** Both limits come from the same two prices of the generated code, measured below, that belong to later 8.Perf slices.
 
-Units: fuel as `Runtime::last_fuel_used` in the lower test harness reports it (`perf2f_fuel.rs`). `oxi run --verbose` prints a larger count for the same program today (about 1.3x for regex compilation, 2x for the sort); that gap was observed and not investigated (open question, section 6). Wall time was not measured: fuel is the goal of this slice and the change only removes work.
+Units: fuel as `Runtime::last_fuel_used` in the lower test harness reports it (`perf2f_fuel.rs`), which is what the budget enforces (section 0). Wall time was not measured: fuel is the goal of this slice and the change only removes work.
 
-## 0. What `oxi run` says (the budget users actually meet)
+## 0. The two fuel numbers (`oxi run --verbose` and the harness)
 
-`oxi run --verbose` (wasmi fuel, default budget 10M) on the same programs: generating 30,000 `i32` costs 4.4M; generate + `sortI32` 36.7M (the program is stopped at the default 10M and runs to completion from about 18.1M of `--fuel` for the sort alone, a boundary seen with 17.96M ok / 18.1M not, because wasmi charges regions); so BS07 is not met in this unit either (about 1.2k per element, 3.7x over). Regex in the same unit: patterns of 4,000 bytes of literal text, 4,800 bytes of `a+b?c*`, 3,600 bytes of `[a-z]+\d{2}x` and 400 groups of `(?:foo|bar)baz` all compile within the default 10M (before: about 1,900 literal bytes), the limit now being `MAX_NFA_STATES` (4096), not fuel. The gap between the two units is not understood (section 6).
+`oxi run --verbose` prints about **twice** the fuel that is actually charged. Evidence: generating 30,000 `i32` prints 4,423,046 but completes with `--fuel 2300000` (the harness counts 2,207,070); generate + `sortI32` stops at `--fuel 17960000` and completes at `--fuel 18100000`, where `--verbose` prints 35,966,908, and the harness gives 2.21M + 15.75M = 17.95M for the same program. So the budget is enforced in the harness's units and the printed figure is inflated about 2x (probably a double count in the report path; cause not verified, out of scope here). All numbers in this document are harness units, i.e. the units the 10M budget applies to.
+
+In those units BS07 (generate + sort 30,000 `i32` in 10M) is **about 1.8x over** (18.0M). Regex: patterns of 4,000 bytes of literal text, 4,800 bytes of `a+b?c*`, 7,800 bytes of `[a-z]+\d{2}x` and 400 groups of `(?:foo|bar)baz` all compile within the default budget with `oxi run` (before: about 2,300 bytes of anything), the limit now being `MAX_NFA_STATES` (4096), not fuel.
 
 ## 1. Where the fuel goes (measured, micro programs in a 100,000-iteration loop)
 
@@ -38,7 +40,7 @@ Tried and dropped, because the measurement went the wrong way: pushing the state
 
 ### Equivalence
 
-`tests/perf2f_regex_diff.rs` compiles each pattern with the version before the change (a copy, `tests/fixtures/perf2f/regex_before_2f.oxs`) and with the new `std/regex`, in one program, and compares a text dump of the compiled program: `ops`, `args`, `out1`, `out2`, `startId`, `startAnchored`, `prefixByte`, `hasAsserts`, every character class (negated, ranges) and the capture names, or the error message and byte offset. Corpus: about 35 hand-written patterns (empty, quantifier on the last byte of a run, non-ASCII bytes, `}` and `]` as literals, unbalanced and nested errors, 300-byte runs) plus generated patterns (literal runs, escapes, classes, groups, named groups, inline flags, all quantifier forms, alternation) and a second mutated copy of half of them (deleted or inserted syntax bytes), under five flag sets for every fourth pattern; the test asserts that between 5 % and 90 % of the corpus are errors. The default run has 3,000 generated cases; a run with `OXI_P2F_CASES=20000` was identical too. The Pike VM reads only that program, so matching (results and match fuel) is unchanged by construction; the existing differential against the Rust `regex` crate (`std_regex`, `bad_actor_std_regex`) passes.
+`tests/perf2f_regex_diff.rs` compiles each pattern with the version before the change (a copy, `tests/fixtures/perf2f/regex_before_2f.oxs`) and with the new `std/regex`, in one program, and compares a text dump of the compiled program: `ops`, `args`, `out1`, `out2`, `startId`, `startAnchored`, `prefixByte`, `hasAsserts`, every character class (negated, ranges) and the capture names, or the error message and byte offset. Corpus: about 35 hand-written patterns (empty, quantifier on the last byte of a run, non-ASCII bytes, `}` and `]` as literals, unbalanced and nested errors, 300-byte runs) plus generated patterns (literal runs, escapes, classes, groups, named groups, inline flags, all quantifier forms, alternation) and a second mutated copy of half of them (deleted or inserted syntax bytes), under five flag sets for every fourth pattern; the test asserts that between 5 % and 90 % of the corpus are errors. The default run has 3,000 generated cases; a run with `OXI_P2F_CASES=20000` was identical too. The Pike VM reads only that program, so matching results are unchanged; the existing differential against the Rust `regex` crate (`std_regex`, `bad_actor_std_regex`) passes.
 
 ### Fuel before and after (`perf2f_fuel.rs`, `regex_compile_fuel_before_and_after`)
 
@@ -55,7 +57,7 @@ Whole patterns: 46-byte e-mail pattern `[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-
 
 **Why the 4x holds only for literal text.** A character class makes three objects (two range arrays, the struct) and a `push` into each empty array allocates its data block again: about 6K fixed plus 1K per range, however short the pattern. A repetition or group node costs a function call chain of about 1K in parsing and 1K in building. These are allocation and call costs of the generated code, not of the algorithm; making them 4x cheaper in std would need a different data layout for the AST (flat arrays shared by all classes) that also changes the representation the Pike VM reads, which this slice did not touch. The allocation fast path (next slices of 8.Perf) lowers all of them at once.
 
-Match cost was not changed and was measured only to confirm that: the Pike VM code is byte for byte the same, and the compiled programs are equal.
+Match cost: the Pike VM code is byte for byte the same and the compiled programs are equal. Measured (`regex_compile_fuel_before_and_after`): a longer search (40 repetitions of the text) costs the same fuel before and after (6,185,758 vs 6,185,888); the first search of a `Regex` is a few percent dearer after (238,582 vs 228,485, +4.4 %) because the heap is laid out differently after the cheaper compile. The test compares the incremental search cost and the results.
 
 ## 3. Sorting 30,000 `i32` (`array_sort_fuel_30k`)
 
@@ -93,7 +95,7 @@ No calibration table, fuel meter or pinned compiler number changed.
 ## 6. Open questions for the owner / lead
 
 1. The BS07 goal (10M for 30,000 `i32`) needs a compiler change (checked-access cost) or a runtime sort; this slice found no std-only way. Which one, and in which slice?
-2. `oxi run --verbose` and the lower test harness report different fuel for the same program (about 1.3x to 2x). Which one is the one the 10M budget applies to? The numbers in `std.md` were taken in the harness's units and the old numbers there (3.9K per byte) do not match either unit exactly.
+2. Finding for the lead: `oxi run --verbose` prints about 2x the fuel that is charged (section 0). Probably a reporting bug (double count); not investigated, out of scope for this slice.
 3. Classes: an AST with flat shared range arrays (no per-class objects) would cut a class from about 6K to about 1K, but changes what the Pike VM reads.
 4. The remote build host (`rb.sh`) had 17 GB free (it wants 30 GB), so the gate was run locally (section 7).
 

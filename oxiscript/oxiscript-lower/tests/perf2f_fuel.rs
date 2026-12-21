@@ -216,16 +216,20 @@ fn regex_compile_fuel_before_and_after() {
     eprintln!("email pattern (46 B): before {} after {}; 13-word alternation (68 B): before {} after {}", e_old / 10, e_new / 10, a_old / 10, a_new / 10);
     assert!(e_new < e_old && a_new < a_old);
 
-    // Matching is unchanged: same pattern, same text, same results and the same fuel for the search.
+    // Matching is unchanged: same pattern, same text, same results, same incremental search fuel.
+    let mut searches: Vec<(u64, u64)> = Vec::new();
     for n in [1, 40] {
         let (c_old, c_new) = (fuel(&mut old, "match_work", &[n, 0]), fuel(&mut new, "match_work", &[n, 0]));
         let (m_old, m_new) = (fuel(&mut old, "match_work", &[n, 1]), fuel(&mut new, "match_work", &[n, 1]));
         let (r_old, r_new) = (old.call("match_work", &[Value::I32(n), Value::I32(1)]), new.call("match_work", &[Value::I32(n), Value::I32(1)]));
         eprintln!("n={n}: compile before {c_old} after {c_new}; search before {} after {}; matches {r_old:?}", m_old - c_old, m_new - c_new);
         assert_eq!(r_old, r_new);
-        // The program is the same, but the heap it runs in is laid out differently after the cheaper
-        // compile (allocator state), which moves the search by a few percent either way.
-        let (so, sn) = (m_old - c_old, m_new - c_new);
-        assert!(so.abs_diff(sn) * 20 <= so, "search fuel moved by more than 5 %: before {so}, after {sn}");
+        // The first search of a `Regex` is a few percent dearer after (heap layout differs after the
+        // cheaper compile), so the check is the incremental cost of a long search, which must match.
+        searches.push((m_old - c_old, m_new - c_new));
     }
+    let inc_old = searches[1].0 - searches[0].0;
+    let inc_new = searches[1].1 - searches[0].1;
+    assert!(inc_old.abs_diff(inc_new) * 100 <= inc_old, "incremental search fuel: before {inc_old}, after {inc_new}");
+    assert!(searches[0].0.abs_diff(searches[0].1) * 10 <= searches[0].0, "first search moved by more than 10 %: {searches:?}");
 }
