@@ -162,7 +162,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.Stream | in-progress (part 1 merged: protocol, video file to the browser canvas; cameras, scenes, native and terminal sinks, `host:media@1` open) | 2026-12-13, f406026 | One frame pipe: video, cameras, server-rendered scenes |
 | U.Polyglot | todo | — | OxiUI for every language |
 | U.Table | done on dev (local-mode wasm bundle rebuild pending) | 2026-12-18, b5b5298a | Native `<table>` element ([spec](../stages/U.Table/spec.md)) |
-| U.Chart | in review | — | Native `<chart>` element |
+| U.Chart | done on dev | 2026-12-21, 0db46123 | Native `<chart>` element |
 | U.PatchOps | todo | — | List operations in state patches (append, trim) |
 | U.Mode | todo | — | GUI as the browser default |
 | U.Text | in-progress (sub-cell scroll, mono wrap measure, focus-ring row and styled font files merged; shaper and renderers do not use the styled faces yet) | 2026-12-13, 6bce1f9 | Proportional text follow-ups |
@@ -402,7 +402,7 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 - Why: the same dashboards need simple charts drawn by the UI, not hand-made sparkline strings or a page script on `<canvas>`.
 - Scope: `<chart>` with a small fixed set of types: bar (grouped bars, e.g. engine A vs engine B per benchmark, with a reference line such as 1.0), line (a time series, e.g. build times), sparkline (one row of text in cell mode); data and labels fed from App Server state like [U.Table](#s-u-table); axes with labels and a legend; cell mode draws with block or braille characters, GUI mode with display-list paths; a text fallback (the numbers) on archaic levels and in the accessibility tree.
 - Gate: golden renders in every mode, live-update trace, reference section, demo page; BAD ACTOR on NaN/infinite/huge values, 10^5 points, empty series, label injection, render cost.
-- Depends: [U.Table](#s-u-table) (shared data-binding format). Status: in review on branch `uichart` ([spec](../stages/U.Chart/spec.md)).
+- Depends: [U.Table](#s-u-table) (shared data-binding format). Status: done on dev 2026-12-21 (0db46123; BAD ACTOR round 1: [report](../stages/U.Chart/bad-actor.md)).
 
 <a id="s-u-patchops"></a>
 #### U.PatchOps List operations in state patches (owner 2026-12-19)

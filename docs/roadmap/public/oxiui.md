@@ -110,7 +110,7 @@ Stages: U.CI, U.Sites, U.Blog, U.Host, U.Bench, U.Ver, U.Docs, U.Hygiene
 | U.Mix | Mixed server and browser pages | Each page can be drawn by the server or in the browser, and navigation switches between them smoothly. |
 | U.Scroll | Scrolling boxes | A box can scroll on its own, and a chat-like view can stay at the bottom while new text arrives, unless the reader scrolled up. |
 | U.Table | Tables | Done (development branch): a real table element whose columns line up, whose cells can be coloured one by one (for example pass/fail) and whose rows an app updates live; screen readers see a table. |
-| U.Chart | Charts | Planned: simple bar, line and sparkline charts drawn by OxiUI itself from app data, as characters in a terminal and as shapes in the GUI, with the numbers as a text fallback. |
+| U.Chart | Charts | Done (development branch): simple bar, line and sparkline charts drawn by OxiUI itself from app data, as characters in a terminal and as shapes in the GUI, with the numbers as a text fallback. |
 | U.PatchOps | Faster live lists | Planned: an app can add lines to a list (a live log, a growing table, a chart series) or keep only the last ones, without sending the whole list again. |
 | U.ChatDemo | AI chat demo | A chat with Gemini using your own API key: the key stays in your browser and the browser talks to Google directly. |
 | U.Quirks | Settle odd behaviours | Decide, one by one, about small behaviours that tests currently pin down, instead of changing them silently. |
