@@ -49,7 +49,8 @@
     "sites": {
       "home": "slavekm.pl",
       "oxiui": "OxiUI",
-      "oxiscript": "OxiScript"
+      "oxiscript": "OxiScript",
+      "koval": "KOVAL"
     },
     "notFound": {
       "title": "Not found",
@@ -68,7 +69,7 @@
         "desc": "Home page with the OxiUI and OxiScript projects.",
         "hero": {
           "title": "slavekm.pl",
-          "lead": "Two open-source projects: OxiUI, a UI language for terminals, browsers and WebAssembly, and OxiScript, a typed language that compiles to WebAssembly."
+          "lead": "Three open-source projects: OxiUI, a UI language for terminals, browsers and WebAssembly; OxiScript, a typed language that compiles to WebAssembly; and KOVAL, a build server that builds for the CPU you have."
         },
         "blocks": [
           {
@@ -133,6 +134,10 @@
       "next": {
         "title": "More to come",
         "text": "Room for future projects."
+      },
+      "koval": {
+        "text": "Builds a program for the exact CPU of your machine. Its compiler plugin SWARog makes AVX2 code run on older CPUs, with every replaced instruction checked bit for bit.",
+        "cta": "Open KOVAL"
       }
     },
     "latinNote": "[PLACEHOLDER: a short neutral note, written by the owner, explaining why this site also speaks Latin.]",
@@ -146,7 +151,8 @@
       "hint": "Click a project card to open it, click again to close it.",
       "tag": {
         "oxiui": "A UI for terminals, browsers and WebAssembly",
-        "oxiscript": "A typed language that compiles to WebAssembly"
+        "oxiscript": "A typed language that compiles to WebAssembly",
+        "koval": "Hardware-aware builds, exact instruction lowering"
       },
       "closed": "open",
       "opened": "close"

@@ -49,6 +49,8 @@ const ORIGIN = {
   home: process.env.ORIGIN_HOME || 'https://slavekm.pl',
   oxiui: process.env.ORIGIN_OXIUI || 'https://oxiui.slavekm.pl',
   oxiscript: process.env.ORIGIN_OXISCRIPT || 'https://oxiscript.slavekm.pl',
+  // KOVAL's site is built in the KOVAL repository; here it is only linked
+  koval: process.env.ORIGIN_KOVAL || 'https://koval.slavekm.pl',
 };
 
 const SITES = {
@@ -543,7 +545,7 @@ function widget(site, lang, id, b, ctx) {
     case 'roadmap': return roadmapHtml(site, lang);
     case 'pipeline': return pipelineSvg(lang);
     case 'projectcards':
-      return `<div class="cards">${['oxiui', 'oxiscript'].map((s) => `<article class="card project project-${s}"><h3><a href="${ORIGIN[s]}${pagePath(lang, 'index')}">${esc(T(lang, `common.sites.${s}`))}</a></h3><p>${esc(T(lang, `home.cards.${s}.text`))}</p><p class="links"><a class="btn primary" href="${ORIGIN[s]}${pagePath(lang, 'index')}">${esc(T(lang, `home.cards.${s}.cta`))}</a></p></article>`).join('')}<article class="card project project-next"><h3>${esc(T(lang, 'home.cards.next.title'))}</h3><p>${esc(T(lang, 'home.cards.next.text'))}</p></article></div>`;
+      return `<div class="cards">${['oxiui', 'oxiscript', 'koval'].map((s) => `<article class="card project project-${s}"><h3><a href="${ORIGIN[s]}${pagePath(lang, 'index')}">${esc(T(lang, `common.sites.${s}`))}</a></h3><p>${esc(T(lang, `home.cards.${s}.text`))}</p><p class="links"><a class="btn primary" href="${ORIGIN[s]}${pagePath(lang, 'index')}">${esc(T(lang, `home.cards.${s}.cta`))}</a></p></article>`).join('')}<article class="card project project-next"><h3>${esc(T(lang, 'home.cards.next.title'))}</h3><p>${esc(T(lang, 'home.cards.next.text'))}</p></article></div>`;
     case 'latinnote': return `<p class="note latin-note">${esc(T(lang, 'home.latinNote'))}</p>`;
     case 'dedication':
       return `<aside class="dedication" lang="la" aria-labelledby="ded-h"><h2 id="ded-h" lang="${lang}">${esc(T(lang, 'home.dedication.title'))}</h2><p class="ded-text">${esc(T(lang, 'home.dedication.text'))}</p><p class="ded-name">${esc(T(lang, 'home.dedication.name'))}</p><p class="ded-note" lang="${lang}">${esc(T(lang, 'home.dedication.note'))}</p></aside>`;
@@ -610,7 +612,7 @@ function layout(site, lang, id, page, ctx) {
   const nav = SITES[site].pages.length > 1
     ? SITES[site].pages.map((p) => `<a href="${pagePath(lang, p)}"${p === id || id.startsWith(p + '/') ? ' aria-current="page"' : ''}>${esc(t(`${site}.nav.${p}`))}</a>`).join('')
     : '';
-  const projects = ['home', 'oxiui', 'oxiscript'].map((s) => `<a href="${ORIGIN[s]}${pagePath(lang, 'index')}"${s === site ? ' aria-current="true"' : ''}>${esc(t(`common.sites.${s}`))}</a>`).join('');
+  const projects = ['home', 'oxiui', 'oxiscript', 'koval'].map((s) => `<a href="${ORIGIN[s]}${pagePath(lang, 'index')}"${s === site ? ' aria-current="true"' : ''}>${esc(t(`common.sites.${s}`))}</a>`).join('');
   // a page that exists in some languages only (a one-language blog post): the switcher of the others points to the blog index
   const avail = ctx.langAvail || LANGS;
   const langs = LANGS.map((l) => `<a href="${pagePath(l, avail.includes(l) ? id : 'blog')}" hreflang="${I18N[l].meta.htmlLang}" lang="${I18N[l].meta.htmlLang}"${l === lang ? ' aria-current="true"' : ''} title="${esc(I18N[l].meta.name)}">${esc(I18N[l].meta.short)}</a>`).join('');
@@ -758,7 +760,7 @@ ${sc ? sc.css : ''}</style>
         for (const w of waveOf(lang)) li('*', `${w.name}: ${w.build ? w.build.value : t('common.notRecorded')}`);
         break;
       case 'projectcards':
-        for (const s of ['oxiui', 'oxiscript']) { textL('h2', t(`common.sites.${s}`)); textL('p', t(`home.cards.${s}.text`)); btn(t(`home.cards.${s}.cta`), `open:${ORIGIN[s]}${pagePath(lang, 'index')}`); }
+        for (const s of ['oxiui', 'oxiscript', 'koval']) { textL('h2', t(`common.sites.${s}`)); textL('p', t(`home.cards.${s}.text`)); btn(t(`home.cards.${s}.cta`), `open:${ORIGIN[s]}${pagePath(lang, 'index')}`); }
         break;
       case 'pipeline': break; // the numbered list and the table that follow are the text version
       case 'latinnote': textL('dim', t('home.latinNote')); break;
