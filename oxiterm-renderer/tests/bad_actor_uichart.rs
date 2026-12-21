@@ -134,6 +134,27 @@ fn a_chart_partly_above_or_left_of_the_screen_does_not_panic() {
     }
 }
 
+#[test]
+fn huge_boxes_and_numbers_stay_in_the_wire_limits() {
+    let many: String = (0..2000).map(|i| if i % 3 == 2 { "-,".into() } else { format!("{}e{},", i % 9, i % 15) }).collect();
+    let eight = vec![many.as_str(); 8].join(";");
+    for kind in ["bar", "line"] {
+        let s = spec(kind, &[("values", &eight), ("ref", "-1e15"), ("labels", &"x,".repeat(2000))]);
+        for (w, h) in [(65535.0, 65535.0), (512.0, 256.0), (f32::INFINITY, 1e30), (80.5, 12.7)] {
+            let t = std::time::Instant::now();
+            let items = chart::gui_items(&s, NodeId(1), 0.0, 0.0, w, h, FG, BG);
+            let cmds: usize = items.iter().map(|i| if let DisplayItem::Path { cmds, .. } = i { cmds.len() } else { 0 }).sum();
+            let glyphs: usize = items.iter().map(|i| if let DisplayItem::Text { glyphs, .. } = i { glyphs.len() } else { 0 }).sum();
+            println!("{kind} {w}x{h}: {} items, {cmds} path commands, {glyphs} glyphs, {:?}", items.len(), t.elapsed());
+            extent(&items);
+        }
+        let t = std::time::Instant::now();
+        for _ in 0..20 {
+            std::hint::black_box(chart::text_summary(&s, None));
+        }
+        println!("{kind} text_summary of 8 x 2000: {:?}", t.elapsed() / 20);
+    }
+}
 
 #[test]
 fn chart_boxes_of_every_size_lay_out() {

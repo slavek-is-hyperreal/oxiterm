@@ -294,6 +294,13 @@ fn series_stat(spec: &ChartSpec, j: usize) -> String {
 /// The plain-text form of a chart: the numbers (accessibility label, archaic levels). `title` is the
 /// accessible name (`alt`). Lines are not cut here.
 pub fn text_lines(spec: &ChartSpec, title: Option<&str>) -> Vec<String> {
+    text_lines_upto(spec, title, usize::MAX)
+}
+
+/// [`text_lines`], but the category lines stop once the text holds more than `budget` characters
+/// (counting a line break per line): [`text_summary`] cuts there anyway, and it runs for every
+/// chart on every ARIA key build (BA-UC-04: 8 series x 2000 categories took milliseconds).
+fn text_lines_upto(spec: &ChartSpec, title: Option<&str>, budget: usize) -> Vec<String> {
     let mut out = Vec::new();
     let d = &spec.data;
     if let Some(t) = title.map(str::trim).filter(|t| !t.is_empty()) {
@@ -320,7 +327,11 @@ pub fn text_lines(spec: &ChartSpec, title: Option<&str>) -> Vec<String> {
         ChartKind::Bar => {
             let n = d.series.iter().map(|s| s.values.len()).max().unwrap_or(0);
             out.push(format!("bar chart, {} series, {n} categories{tail}", d.series.len()));
+            let mut used: usize = out.iter().map(|l| l.chars().count() + 1).sum();
             for i in 0..n {
+                if used > budget {
+                    break;
+                }
                 let label = d.labels.get(i).cloned().unwrap_or_else(|| format!("{}", i + 1));
                 let vals: Vec<String> = d
                     .series
@@ -331,7 +342,9 @@ pub fn text_lines(spec: &ChartSpec, title: Option<&str>) -> Vec<String> {
                         if d.series.len() == 1 { v } else { format!("{}={v}", series_name(spec, j)) }
                     })
                     .collect();
-                out.push(format!("{label}: {}", vals.join(", ")));
+                let line = format!("{label}: {}", vals.join(", "));
+                used += line.chars().count() + 1;
+                out.push(line);
             }
         }
         ChartKind::Line | ChartKind::Spark => {
@@ -357,7 +370,7 @@ pub fn text_lines(spec: &ChartSpec, title: Option<&str>) -> Vec<String> {
 
 /// [`text_lines`] joined with line breaks, capped at [`MAX_SUMMARY_CHARS`] (the accessibility label).
 pub fn text_summary(spec: &ChartSpec, title: Option<&str>) -> String {
-    let mut s = text_lines(spec, title).join("\n");
+    let mut s = text_lines_upto(spec, title, MAX_SUMMARY_CHARS).join("\n");
     if s.chars().count() > MAX_SUMMARY_CHARS {
         s = s.chars().take(MAX_SUMMARY_CHARS - 1).collect();
         s.push('~');
