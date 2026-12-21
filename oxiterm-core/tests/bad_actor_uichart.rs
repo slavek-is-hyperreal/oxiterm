@@ -148,6 +148,14 @@ fn strs(v: &[&str]) -> Vec<serde_json::Value> {
     v.iter().map(|s| serde_json::json!(s)).collect()
 }
 
+#[test]
+fn a_click_on_a_pushed_for_item_reaches_the_clickable_box_around_the_list() {
+    let mut r = rig(r#"<screen><box style="flex-direction: column; width: 40; height: 10;"><box event-htmx="set:hit=1" style="flex-direction: column; width: 40; height: 6;"><for each="log"><text>{item}</text></for></box></box></screen>"#);
+    r.patch("log", strs(&["alpha", "beta"]));
+    let (c, y) = r.find("beta");
+    r.click(c, y);
+    assert_eq!(r.session.state.read().get("hit").map(|v| v.to_string()).as_deref(), Some("1"), "the click was lost");
+}
 
 #[test]
 fn for_items_are_styled_by_the_page() {

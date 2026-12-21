@@ -1424,6 +1424,7 @@ impl EventLoop {
             .map(|(id, _)| id)
             .collect();
 
+        let any_for = !for_ids.is_empty();
         for for_id in for_ids {
             let each_key = self.doc.arena.get(for_id)
                 .and_then(|n| n.attrs.each.as_deref());
@@ -1438,6 +1439,12 @@ impl EventLoop {
                     tracing::warn!("expand_all_for_nodes: expand_for_node failed for {:?}: {}", for_id, e);
                 }
             }
+        }
+        if any_for {
+            // New items must be in the parent map at once: the patch paths (`StatePatched`,
+            // `apply_app_patch`) do not rebuild it, and a click on an item climbs it to the
+            // clickable box around the list (BA-UC-06).
+            self.rebuild_parent_map();
         }
         self.expand_all_bound();
     }
