@@ -73,15 +73,19 @@ fn clone_node_replacing_item(
     src_id: NodeId,
     item_val: &str,
 ) -> Result<NodeId> {
-    let (tag, attrs, text, child_ids) = {
+    let (tag, attrs, text, child_ids, style, hover_style) = {
         let src = doc.arena.get(src_id).unwrap();
-        (src.tag, src.attrs.clone(), src.text.clone(), src.children.clone())
+        (src.tag, src.attrs.clone(), src.text.clone(), src.children.clone(), src.style.clone(), src.hover_style.clone())
     };
 
     let new_text = text.map(|t| t.replace("{item}", item_val));
     let mut cloned = Node::new(tag);
     cloned.attrs = attrs;
     cloned.text = new_text;
+    // The template was styled by the page cascade when it was parsed; a clone without its style
+    // lost every class/tag rule and the default box of a `<chart>` (BA-UC-05).
+    cloned.style = style;
+    cloned.hover_style = hover_style;
 
     let new_id = doc.arena.alloc(cloned);
     let mut new_children = Vec::with_capacity(child_ids.len());
