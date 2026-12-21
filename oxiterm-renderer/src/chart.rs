@@ -982,10 +982,11 @@ fn paint_compact_pairs(spec: &ChartSpec, p: &Plan, ox: i32, oy: i32, buf: &mut C
         let (la, lb) = (a.map_or(0, |v| v.round() as i32), b.map_or(0, |v| v.round() as i32));
         for c in 0..la.max(lb) {
             let (ina, inb) = (c < la, c < lb);
-            let idx = (oy + y) as usize * buf.width as usize + (ox + plot_x + c) as usize;
             if oy + y < 0 || ox + plot_x + c < 0 || oy + y >= i32::from(buf.height) || ox + plot_x + c >= i32::from(buf.width) {
                 continue;
             }
+            // only after the bounds check: a chart scrolled above the screen has a negative origin (BA-UC-03)
+            let idx = (oy + y) as usize * buf.width as usize + (ox + plot_x + c) as usize;
             let cell = &mut buf.cells[idx];
             cell.skip = false;
             match (ina, inb) {

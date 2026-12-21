@@ -119,6 +119,20 @@ fn nothing_is_painted_outside_the_box() {
     }
 }
 
+#[test]
+fn a_chart_partly_above_or_left_of_the_screen_does_not_panic() {
+    for v in ["1,2,3,4,5,6,7,8,9;9,8,7,6,5,4,3,2,1", "1,2,3"] {
+        for kind in ["bar", "line", "spark"] {
+            for orient in ["v", "h"] {
+                let s = spec(kind, &[("values", v), ("orient", orient)]);
+                for (x, y) in [(-5, -5), (0, -8), (-1_000_000, -1_000_000), (1_000_000, 1_000_000), (15, 5)] {
+                    let mut buf = CellBuffer::new(20, 10);
+                    chart::paint_cells(&s, None, x, y, 20, 10, &mut buf, ArchaicLevel::A0);
+                }
+            }
+        }
+    }
+}
 
 
 #[test]
