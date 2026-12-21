@@ -650,6 +650,10 @@ fn plan_bar_v(spec: &ChartSpec, p: &mut Plan, lo: f64, hi: f64) {
         let gx = plot_x + g * (group_w + gap);
         for (j, ser) in d.series.iter().enumerate() {
             let Some(len) = ser.values.get(g).and_then(|v| bar_len(*v, lo, hi)) else { continue };
+            if gx + (j + 1) * bw > plot_x + plot_w {
+                // more series than columns: the bars that do not fit are not drawn (BA-UC-02)
+                continue;
+            }
             let x0 = (gx + j * bw) as f32;
             p.bars.push(PBar { x0, x1: x0 + bw as f32, y0: base - (len * plot_h as f64) as f32, y1: base, series: j as u8, horizontal: false, half: 0 });
         }
@@ -711,7 +715,12 @@ fn plan_bar_h(spec: &ChartSpec, p: &mut Plan, lo: f64, hi: f64) {
         }
         for (j, ser) in d.series.iter().enumerate() {
             let Some(len) = ser.values.get(g).and_then(|v| bar_len(*v, lo, hi)) else { continue };
-            let y0 = if compact { gy as f32 } else { (gy + j) as f32 };
+            let row = if compact { gy } else { gy + j };
+            if row >= plot_y + plot_h {
+                // more series than rows: the bars that do not fit are not drawn (BA-UC-02)
+                continue;
+            }
+            let y0 = row as f32;
             p.bars.push(PBar { x0: plot_x as f32, x1: plot_x as f32 + (len * plot_w as f64) as f32, y0, y1: y0 + 1.0, series: j as u8, horizontal: true, half: if compact { 1 + j as u8 } else { 0 } });
         }
     }
@@ -1131,7 +1140,9 @@ pub fn gui_items(spec: &ChartSpec, node: NodeId, x: f32, y: f32, w: f32, h: f32,
             }
             if seg.len() == 1 {
                 // a lone point (between gaps): a dot
-                let pt = PointF { x: pxf + seg[0].0 * pwf + 0.05, y: pyf + (1.0 - seg[0].1) * phf };
+                // towards the inside, so a point on the right edge stays in the box (BA-UC-02)
+                let dx = if seg[0].0 > 0.5 { -0.05 } else { 0.05 };
+                let pt = PointF { x: pxf + seg[0].0 * pwf + dx, y: pyf + (1.0 - seg[0].1) * phf };
                 cmds.push(PathCmd::LineTo(pt));
             }
         }

@@ -80,3 +80,60 @@ fn a_fixed_bound_beyond_the_data_never_turns_the_scale_over() {
         }
     }
 }
+
+#[test]
+fn nothing_is_painted_outside_the_box() {
+    let vals = ["1", "1,2", "1,2,3;4,5,6", "1;2;3;4;5;6;7;8", "1,2,3;4,5,6;7,8,9", "9,-,9,-,9;1,1,-,-,1;-"];
+    for v in vals {
+        for kind in ["bar", "line", "spark"] {
+            for orient in ["v", "h"] {
+                for (labels, reference) in [(None, None), (Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,b,c"), Some("2"))] {
+                    let mut a = vec![("values", v), ("orient", orient), ("unit", "parsecs!")];
+                    if let Some(l) = labels {
+                        a.push(("labels", l));
+                    }
+                    if let Some(r) = reference {
+                        a.push(("ref", r));
+                    }
+                    let s = spec(kind, &a);
+                    for (w, h) in [(1u16, 1u16), (12, 4), (12, 5), (13, 6), (20, 7), (40, 5), (40, 12), (2, 30), (30, 2)] {
+                        let items = chart::gui_items(&s, NodeId(1), 0.0, 0.0, f32::from(w), f32::from(h), FG, BG);
+                        if !items.is_empty() {
+                            let e = extent(&items);
+                            assert!(e.0 >= 0.0 && e.1 >= 0.0 && e.2 <= f32::from(w) + 0.01 && e.3 <= f32::from(h) + 0.01, "{kind} {orient} {v} at {w}x{h}: {e:?}");
+                        }
+                        for level in [ArchaicLevel::A0, ArchaicLevel::A2, ArchaicLevel::A3, ArchaicLevel::A5] {
+                            let mut buf = CellBuffer::new(w + 20, h + 20);
+                            let before = buf.cells.clone();
+                            chart::paint_cells(&s, Some("t"), 10, 10, w, h, &mut buf, level);
+                            for (i, (a, b)) in before.iter().zip(&buf.cells).enumerate() {
+                                let (x, y) = (i % (w as usize + 20), i / (w as usize + 20));
+                                let inside = (10..10 + w as usize).contains(&x) && (10..10 + h as usize).contains(&y);
+                                assert!(inside || a == b, "{kind} {orient} {v} at {w}x{h} {level:?} painted {:?} at ({x},{y})", b.ch);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+
+#[test]
+fn chart_boxes_of_every_size_lay_out() {
+    for (w, h) in [("0", "0"), ("1", "1"), ("65535", "65535"), ("100%", "3"), ("1e30", "1e30"), ("-5", "-5")] {
+        for mode in [RenderMode::Tui, RenderMode::Gui] {
+            for kind in ["bar", "line", "spark"] {
+                let src = format!(r#"<screen><box style="width: 40; height: 10; overflow-y: scroll;"><chart type="{kind}" values="1,2,3;3,2,1" style="width: {w}; height: {h};"/></box></screen>"#);
+                let mut doc = THTMLParser::parse_with_mode(&src, mode).unwrap();
+                let mut engine = LayoutEngine::with_mode(mode);
+                engine.set_viewport_rows(20);
+                let layout = engine.compute(&mut doc, 40, 0, None).unwrap();
+                let mut buf = CellBuffer::new(40, 20);
+                Renderer::render_frame_mode(&doc, &layout, &mut buf, &TerminalProfile::default(), None, None, 0, mode);
+            }
+        }
+    }
+}
