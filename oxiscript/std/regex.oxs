@@ -405,6 +405,10 @@ const AST_CONCAT: i32 = 8;
 const AST_ALT: i32 = 9;
 const AST_REPEAT: i32 = 10;
 const AST_CAPTURE: i32 = 11;
+const AST_REPEAT_LAZY: i32 = 12; // like AST_REPEAT, lazy
+// A run of plain ASCII literals of the pattern: `a` = byte offset, `b` = byte count, `c` = 1 when
+// ASCII letters match case-insensitively. One node instead of one per byte (8.Perf.2f).
+const AST_RUN: i32 = 13;
 
 const PERL_D: i32 = 0;
 const PERL_NOT_D: i32 = 1;
@@ -420,6 +424,13 @@ const ASSERT_END_LINE: i32 = 3; // $ when m
 const ASSERT_WORD_BOUND: i32 = 4; // \b
 const ASSERT_NOT_WORD_BOUND: i32 = 5; // \B
 
+// Error marker of the parser methods (never a node id, a code point or a flag value).
+const ERR: i32 = -2147483648;
+
+// Class of each ASCII byte for the literal-run scan in `parseConcat`: '1' = plain literal,
+// '2' = quantifier (`*` `+` `?` `{`), '0' = other syntax (`( [ . ^ $ \\ | )`).
+const LITERAL_CLASS: string = "11111111111111111111111111111111111101110022110111111111111111121111111111111111111111111110010111111111111111111111111111120111";
+
 class AstArena {
   kinds: i32[] = [];
   a: i32[] = [];
@@ -427,6 +438,7 @@ class AstArena {
   c: i32[] = [];
   lists: i32[][] = [];
   classes: CharClass[] = [];
+  pat: string = "";
 
   addNode(kind: i32, a: i32, b: i32, c: i32): i32 {
     const id = this.kinds.length;
@@ -465,9 +477,13 @@ class Parser {
   flagM: bool;
   flagS: bool;
   flagU: bool;
+  failure: RegexError | null = null;
+  repMin: i32 = 0;
+  repMax: i32 = 0;
 
   constructor(pat: string, opts: RegexOptions) {
     this.pat = pat;
+    this.ast.pat = pat;
     this.len = pat.byteLength;
     this.flagI = opts.caseInsensitive;
     this.flagM = opts.multiLine;
@@ -475,8 +491,14 @@ class Parser {
     this.flagU = opts.ungreedy;
   }
 
-  private err<T>(msg: string, offset: i32): Result<T, RegexError> {
-    return Err({ message: msg, offset: offset });
+  // Records the first error and returns `ERR`. The parse methods return a node id (or a small
+  // number) and `ERR` on failure instead of a `Result`: building and unwrapping a `Result` per
+  // pattern byte used to cost most of the compile fuel (8.Perf.2f).
+  private fail(msg: string, offset: i32): i32 {
+    if (this.failure === null) {
+      this.failure = { message: msg, offset: offset };
+    }
+    return ERR;
   }
 
   private atEnd(): bool {
@@ -510,29 +532,44 @@ class Parser {
   }
 
   parse(): Result<i32, RegexError> {
-    const root = this.parseAlt()?;
-    if (!this.atEnd()) {
+    let root = this.parseAlt();
+    if (root !== ERR && !this.atEnd()) {
       const ch = this.pat.slice(this.pos, nextCharBoundary(this.pat, this.pos));
-      return this.err(`unexpected character '${ch}'`, this.pos);
+      root = this.fail(`unexpected character '${ch}'`, this.pos);
+    }
+    if (root === ERR) {
+      const e = this.failure;
+      if (e !== null) {
+        return Err(e);
+      }
+      return Err({ message: "internal parse error", offset: this.pos });
     }
     return Ok(root);
   }
 
-  private parseAlt(): Result<i32, RegexError> {
+  private parseAlt(): i32 {
+    const firstBranch = this.parseConcat();
+    if (firstBranch === ERR) {
+      return ERR;
+    }
+    if (this.atEnd() || this.peekByte() !== 124u8) {
+      return firstBranch;
+    }
     const branches: i32[] = [];
-    branches.push(this.parseConcat()?);
+    branches.push(firstBranch);
     while (!this.atEnd() && this.peekByte() === 124u8) {
       // '|'
       this.pos += 1;
-      branches.push(this.parseConcat()?);
+      const br = this.parseConcat();
+      if (br === ERR) {
+        return ERR;
+      }
+      branches.push(br);
     }
-    if (branches.length === 1) {
-      return Ok(branches[0]);
-    }
-    return Ok(this.ast.addListNode(AST_ALT, branches));
+    return this.ast.addListNode(AST_ALT, branches);
   }
 
-  private parseConcat(): Result<i32, RegexError> {
+  private parseConcat(): i32 {
     // An inline `(?i)` lasts to the end of the enclosing group, across `|` (the
     // group restores the flags in `parseGroup`), exactly like the `regex` crate.
     const items: i32[] = [];
@@ -545,43 +582,89 @@ class Parser {
       }
       if (b === 42u8 || b === 43u8 || b === 63u8 || b === 123u8) {
         // '* + ? {'
-        return this.err("repetition operator missing expression", this.pos);
+        return this.fail("repetition operator missing expression", this.pos);
       }
       if (b === 40u8 && this.pos + 1 < this.len && byteAt(this.pat, this.pos + 1) === 63u8) {
         // Check if this is a flag-setting group `(?flags)` (without `:`)
-        const flagRes = this.tryParseInlineFlags()?;
+        const flagRes = this.tryParseInlineFlags();
+        if (flagRes === ERR) {
+          return ERR;
+        }
         if (flagRes >= 0) {
           // flagRes >= 0 means standalone `(?flags)` already updated flags; continue concat.
           continue;
         }
         // flagRes === -1 means it has a body like `(?:...)`, `(?i:...)`, `(?<name>...)`, etc.
       }
-      let node = this.parseAtom()?;
-      node = this.parseQuantifiers(node)?;
+      if (
+        b < 0x80u8 &&
+        b !== 40u8 &&
+        b !== 91u8 &&
+        b !== 46u8 &&
+        b !== 94u8 &&
+        b !== 36u8 &&
+        b !== 92u8
+      ) {
+        // A plain ASCII literal (`parseAtom` would make the same node): when no quantifier follows,
+        // skip `parseAtom` and `parseQuantifiers` (8.Perf.2f).
+        const runStart = this.pos;
+        let q = runStart;
+        while (q < this.len) {
+          const bb = byteAt(this.pat, q);
+          if (bb >= 0x80u8 || byteAt(LITERAL_CLASS, bb as i32) !== 49u8) {
+            break;
+          }
+          if (q + 1 < this.len) {
+            const nb = byteAt(this.pat, q + 1);
+            if (nb < 0x80u8 && byteAt(LITERAL_CLASS, nb as i32) === 50u8) {
+              break; // `q` carries a quantifier: left to `parseAtom` / `parseQuantifiers`
+            }
+          }
+          q++;
+        }
+        if (q === runStart + 1) {
+          this.pos = q;
+          items.push(this.makeLiteral(b as i32));
+          continue;
+        }
+        if (q > runStart) {
+          this.pos = q;
+          items.push(this.ast.addNode(AST_RUN, runStart, q - runStart, this.flagI ? 1 : 0));
+          continue;
+        }
+      }
+      let node = this.parseAtom();
+      if (node === ERR) {
+        return ERR;
+      }
+      node = this.parseQuantifiers(node);
+      if (node === ERR) {
+        return ERR;
+      }
       items.push(node);
     }
 
     if (items.length === 0) {
-      return Ok(this.ast.addNode(AST_EMPTY, 0, 0, 0));
+      return this.ast.addNode(AST_EMPTY, 0, 0, 0);
     }
     if (items.length === 1) {
-      return Ok(items[0]);
+      return items[0];
     }
-    return Ok(this.ast.addListNode(AST_CONCAT, items));
+    return this.ast.addListNode(AST_CONCAT, items);
   }
 
   // Returns >= 0 if standalone `(?flags)` was consumed; -1 if caller should parse group body.
-  private tryParseInlineFlags(): Result<i32, RegexError> {
+  private tryParseInlineFlags(): i32 {
     const start = this.pos;
     let p = start + 2; // skip "(?"
     if (p >= this.len) {
-      return this.err("unclosed group", start);
+      return this.fail("unclosed group", start);
     }
     const first = byteAt(this.pat, p);
     // Reject lookaround explicitly with clear error matching `regex` crate.
     if (first === 61u8 || first === 33u8) {
       // '=' or '!'
-      return this.err("look-around, including look-ahead and look-behind, is not supported", start);
+      return this.fail("look-around, including look-ahead and look-behind, is not supported", start);
     }
     if (first === 60u8) {
       // '<'
@@ -589,17 +672,17 @@ class Parser {
         const second = byteAt(this.pat, p + 1);
         if (second === 61u8 || second === 33u8) {
           // "<=" or "<!"
-          return this.err(
+          return this.fail(
             "look-around, including look-ahead and look-behind, is not supported",
             start,
           );
         }
       }
-      return Ok(-1); // named group (?<name>...)
+      return -1; // named group (?<name>...)
     }
     if (first === 58u8 || first === 80u8) {
       // ':' or 'P'
-      return Ok(-1);
+      return -1;
     }
     // Parse flags [imsU-]+ until ':' or ')'
     let curI = this.flagI;
@@ -616,39 +699,39 @@ class Parser {
       if (fb === 41u8) {
         // ')'
         if (!sawFlag) {
-          return this.err("empty flag directive", start);
+          return this.fail("empty flag directive", start);
         }
         if (sawMinus && !flagAfterMinus) {
-          return this.err("dangling flag negation operator", p);
+          return this.fail("dangling flag negation operator", p);
         }
         this.flagI = curI;
         this.flagM = curM;
         this.flagS = curS;
         this.flagU = curU;
         this.pos = p + 1;
-        return Ok(1);
+        return 1;
       }
       if (fb === 58u8) {
         // ':'
         if (!sawFlag) {
-          return this.err("empty flag directive before ':'", start);
+          return this.fail("empty flag directive before ':'", start);
         }
         if (sawMinus && !flagAfterMinus) {
-          return this.err("dangling flag negation operator", p);
+          return this.fail("dangling flag negation operator", p);
         }
-        return Ok(-1);
+        return -1;
       }
       if (fb === 45u8) {
         // '-'
         if (sawMinus) {
-          return this.err("duplicate '-' in flag directive", p);
+          return this.fail("duplicate '-' in flag directive", p);
         }
         neg = true;
         sawMinus = true;
         p++;
       } else if (fb === 105u8) {
         if ((seenMask & 1) !== 0) {
-          return this.err("duplicate flag", p);
+          return this.fail("duplicate flag", p);
         }
         seenMask = seenMask | 1;
         flagAfterMinus = neg;
@@ -658,7 +741,7 @@ class Parser {
         p++;
       } else if (fb === 109u8) {
         if ((seenMask & 2) !== 0) {
-          return this.err("duplicate flag", p);
+          return this.fail("duplicate flag", p);
         }
         seenMask = seenMask | 2;
         flagAfterMinus = neg;
@@ -668,7 +751,7 @@ class Parser {
         p++;
       } else if (fb === 115u8) {
         if ((seenMask & 4) !== 0) {
-          return this.err("duplicate flag", p);
+          return this.fail("duplicate flag", p);
         }
         seenMask = seenMask | 4;
         flagAfterMinus = neg;
@@ -678,7 +761,7 @@ class Parser {
         p++;
       } else if (fb === 85u8) {
         if ((seenMask & 8) !== 0) {
-          return this.err("duplicate flag", p);
+          return this.fail("duplicate flag", p);
         }
         seenMask = seenMask | 8;
         flagAfterMinus = neg;
@@ -687,13 +770,13 @@ class Parser {
         sawFlag = true;
         p++;
       } else {
-        return this.err(`unsupported or unrecognized flag at byte ${p}`, p);
+        return this.fail(`unsupported or unrecognized flag at byte ${p}`, p);
       }
     }
-    return this.err("unclosed flag group", start);
+    return this.fail("unclosed flag group", start);
   }
 
-  private parseAtom(): Result<i32, RegexError> {
+  private parseAtom(): i32 {
     const start = this.pos;
     const b = this.peekByte();
     if (b === 40u8) {
@@ -707,26 +790,24 @@ class Parser {
     if (b === 46u8) {
       // '.'
       this.pos += 1;
-      return Ok(this.ast.addNode(this.flagS ? AST_DOT_ALL : AST_DOT, 0, 0, 0));
+      return this.ast.addNode(this.flagS ? AST_DOT_ALL : AST_DOT, 0, 0, 0);
     }
     if (b === 94u8) {
       // '^'
       this.pos += 1;
-      return Ok(
-        this.ast.addNode(AST_ASSERT, this.flagM ? ASSERT_START_LINE : ASSERT_START_TEXT, 0, 0),
-      );
+      return this.ast.addNode(AST_ASSERT, this.flagM ? ASSERT_START_LINE : ASSERT_START_TEXT, 0, 0);
     }
     if (b === 36u8) {
       // '$'
       this.pos += 1;
-      return Ok(this.ast.addNode(AST_ASSERT, this.flagM ? ASSERT_END_LINE : ASSERT_END_TEXT, 0, 0));
+      return this.ast.addNode(AST_ASSERT, this.flagM ? ASSERT_END_LINE : ASSERT_END_TEXT, 0, 0);
     }
     if (b === 92u8) {
       // '\'
       return this.parseOutsideEscape();
     }
     const cp = this.nextCp();
-    return Ok(this.makeLiteral(cp));
+    return this.makeLiteral(cp);
   }
 
   private makeLiteral(cp: i32): i32 {
@@ -736,10 +817,10 @@ class Parser {
     return this.ast.addNode(AST_CHAR, cp, 0, 0);
   }
 
-  private parseGroup(): Result<i32, RegexError> {
+  private parseGroup(): i32 {
     const start = this.pos;
     if (this.depth >= MAX_NESTING_DEPTH) {
-      return this.err("pattern exceeds maximum nesting depth", start);
+      return this.fail("pattern exceeds maximum nesting depth", start);
     }
     this.pos += 1; // skip '('
     this.depth += 1;
@@ -754,7 +835,7 @@ class Parser {
       // '?'
       this.pos += 1;
       if (this.atEnd()) {
-        return this.err("unclosed group", start);
+        return this.fail("unclosed group", start);
       }
       const nb = this.peekByte();
       if (nb === 58u8) {
@@ -765,7 +846,7 @@ class Parser {
         if (nb === 80u8) {
           this.pos += 1;
           if (this.atEnd() || this.peekByte() !== 60u8) {
-            return this.err("expected '<' in named capture group", this.pos);
+            return this.fail("expected '<' in named capture group", this.pos);
           }
         }
         this.pos += 1; // skip '<'
@@ -775,26 +856,26 @@ class Parser {
           const cb = this.peekByte();
           const c = cb as i32;
           if (!(isAsciiLetter(c) || isAsciiDigit(c) || c === 95)) {
-            return this.err("invalid character in capture group name", this.pos);
+            return this.fail("invalid character in capture group name", this.pos);
           }
           if (this.pos === nameStart && isAsciiDigit(c)) {
-            return this.err("capture group name cannot start with a digit", this.pos);
+            return this.fail("capture group name cannot start with a digit", this.pos);
           }
           this.pos += 1;
         }
         if (this.atEnd()) {
-          return this.err("unclosed capture group name", nameStart);
+          return this.fail("unclosed capture group name", nameStart);
         }
         if (this.pos === nameStart) {
-          return this.err("empty capture group name", nameStart);
+          return this.fail("empty capture group name", nameStart);
         }
         const name = this.pat.slice(nameStart, this.pos);
         this.pos += 1; // skip '>'
         if (this.hasDuplicateName(name)) {
-          return this.err(`duplicate capture group name '${name}'`, nameStart);
+          return this.fail(`duplicate capture group name '${name}'`, nameStart);
         }
         if (this.captureNames.length > MAX_CAPTURE_GROUPS) {
-          return this.err("too many capture groups", start);
+          return this.fail("too many capture groups", start);
         }
         captureIdx = this.captureNames.length;
         this.captureNames.push(name);
@@ -806,7 +887,7 @@ class Parser {
           const fb = this.peekByte();
           if (fb === 45u8) {
             if (sawMinus) {
-              return this.err("duplicate '-' in flag directive", this.pos);
+              return this.fail("duplicate '-' in flag directive", this.pos);
             }
             neg = true;
             sawMinus = true;
@@ -819,26 +900,32 @@ class Parser {
           } else if (fb === 85u8) {
             this.flagU = !neg;
           } else {
-            return this.err("unsupported flag or group syntax", this.pos);
+            return this.fail("unsupported flag or group syntax", this.pos);
           }
           this.pos += 1;
         }
         if (this.atEnd()) {
-          return this.err("unclosed flag group", start);
+          return this.fail("unclosed flag group", start);
         }
         this.pos += 1; // skip ':'
       }
     } else {
       if (this.captureNames.length > MAX_CAPTURE_GROUPS) {
-        return this.err("too many capture groups", start);
+        return this.fail("too many capture groups", start);
       }
       captureIdx = this.captureNames.length;
       this.captureNames.push(null);
     }
 
-    const inner = this.parseAlt()?;
+    const inner = this.parseAlt();
+
+    if (inner === ERR) {
+
+      return ERR;
+
+    }
     if (this.atEnd() || this.peekByte() !== 41u8) {
-      return this.err("unclosed group", start);
+      return this.fail("unclosed group", start);
     }
     this.pos += 1; // skip ')'
     this.depth -= 1;
@@ -849,14 +936,14 @@ class Parser {
     this.flagU = savedU;
 
     if (captureIdx >= 1) {
-      return Ok(this.ast.addNode(AST_CAPTURE, captureIdx, inner, 0));
+      return this.ast.addNode(AST_CAPTURE, captureIdx, inner, 0);
     }
-    return Ok(inner);
+    return inner;
   }
 
-  private parseQuantifiers(node: i32): Result<i32, RegexError> {
+  private parseQuantifiers(node: i32): i32 {
     if (this.atEnd()) {
-      return Ok(node);
+      return node;
     }
     const b = this.peekByte();
     let minRep: i32 = 0;
@@ -885,14 +972,16 @@ class Parser {
     } else if (b === 123u8) {
       // '{'
       this.pos += 1;
-      const r = this.parseBracedCount(qPos)?;
-      minRep = r.start;
-      maxRep = r.end;
+      if (this.parseBracedCount(qPos) === ERR) {
+        return ERR;
+      }
+      minRep = this.repMin;
+      maxRep = this.repMax;
       hasQuant = true;
     }
 
     if (!hasQuant) {
-      return Ok(node);
+      return node;
     }
 
     let rawLazy = false;
@@ -906,60 +995,70 @@ class Parser {
     if (!this.atEnd()) {
       const nb = this.peekByte();
       if (nb === 42u8 || nb === 43u8 || nb === 63u8 || nb === 123u8) {
-        return this.err("nested quantifier is not allowed", this.pos);
+        return this.fail("nested quantifier is not allowed", this.pos);
       }
     }
 
     const lazy = rawLazy !== this.flagU;
-    // Pack minRep in a, maxRep in b, lazy (0/1) in c? No, repeat needs child id too!
-    // Store child in `a`, pack (minRep, maxRep) via list or store child + min + max:
-    // Use lists[listIdx] = [child, minRep, maxRep, lazy ? 1 : 0] for AST_REPEAT.
-    const meta: i32[] = [node, minRep, maxRep, lazy ? 1 : 0];
-    return Ok(this.ast.addListNode(AST_REPEAT, meta));
+    // AST_REPEAT / AST_REPEAT_LAZY: `a` = child, `b` = minRep, `c` = maxRep (-1 = unbounded).
+    return this.ast.addNode(lazy ? AST_REPEAT_LAZY : AST_REPEAT, node, minRep, maxRep);
   }
 
-  private parseBracedCount(start: i32): Result<Match, RegexError> {
-    const n = this.parseRepDecimal()?;
+  // Returns 0 and sets `repMin` / `repMax` (-1 = unbounded), or `ERR`.
+  private parseBracedCount(start: i32): i32 {
+    const n = this.parseRepDecimal();
+    if (n === ERR) {
+      return ERR;
+    }
     if (n < 0) {
-      return this.err("counted repetition expects a decimal integer", start);
+      return this.fail("counted repetition expects a decimal integer", start);
     }
     if (this.atEnd()) {
-      return this.err("unclosed counted repetition", start);
+      return this.fail("unclosed counted repetition", start);
     }
     const b = this.peekByte();
     if (b === 125u8) {
       // '}'
       this.pos += 1;
-      return Ok({ start: n, end: n });
+      this.repMin = n;
+      this.repMax = n;
+      return 0;
     }
     if (b !== 44u8) {
       // ','
-      return this.err("expected ',' or '}' in counted repetition", this.pos);
+      return this.fail("expected ',' or '}' in counted repetition", this.pos);
     }
     this.pos += 1;
     if (this.atEnd()) {
-      return this.err("unclosed counted repetition", start);
+      return this.fail("unclosed counted repetition", start);
     }
     if (this.peekByte() === 125u8) {
       // '}'
       this.pos += 1;
-      return Ok({ start: n, end: -1 });
+      this.repMin = n;
+      this.repMax = -1;
+      return 0;
     }
-    const m = this.parseRepDecimal()?;
+    const m = this.parseRepDecimal();
+    if (m === ERR) {
+      return ERR;
+    }
     if (m < 0) {
-      return this.err("counted repetition expects a decimal integer", this.pos);
+      return this.fail("counted repetition expects a decimal integer", this.pos);
     }
     if (this.atEnd() || this.peekByte() !== 125u8) {
-      return this.err("unclosed counted repetition", start);
+      return this.fail("unclosed counted repetition", start);
     }
     this.pos += 1;
     if (m < n) {
-      return this.err("invalid repetition range: min > max", start);
+      return this.fail("invalid repetition range: min > max", start);
     }
-    return Ok({ start: n, end: m });
+    this.repMin = n;
+    this.repMax = m;
+    return 0;
   }
 
-  private parseRepDecimal(): Result<i32, RegexError> {
+  private parseRepDecimal(): i32 {
     const start = this.pos;
     let val: i32 = 0;
     let saw = false;
@@ -971,30 +1070,30 @@ class Parser {
       saw = true;
       const d = (b - 48u8) as i32;
       if (val > (MAX_REPEAT_COUNT - d) / 10) {
-        return this.err(`repetition count exceeds limit (${MAX_REPEAT_COUNT})`, start);
+        return this.fail(`repetition count exceeds limit (${MAX_REPEAT_COUNT})`, start);
       }
       val = val * 10 + d;
       this.pos += 1;
     }
     if (!saw) {
-      return Ok(-1);
+      return -1;
     }
-    return Ok(val);
+    return val;
   }
 
-  private parseOutsideEscape(): Result<i32, RegexError> {
+  private parseOutsideEscape(): i32 {
     const start = this.pos;
     this.pos += 1; // skip '\'
     if (this.atEnd()) {
-      return this.err("incomplete escape sequence", start);
+      return this.fail("incomplete escape sequence", start);
     }
     const b = this.peekByte();
     if (b >= 48u8 && b <= 57u8) {
-      return this.err("backreferences are not supported", start);
+      return this.fail("backreferences are not supported", start);
     }
     if (b === 112u8 || b === 80u8) {
       // 'p' or 'P'
-      return this.err(
+      return this.fail(
         "Unicode character property classes (\\p{...}) are not supported in std/regex v0",
         start,
       );
@@ -1002,91 +1101,94 @@ class Parser {
     if (b === 65u8) {
       // 'A'
       this.pos += 1;
-      return Ok(this.ast.addNode(AST_ASSERT, ASSERT_START_TEXT, 0, 0));
+      return this.ast.addNode(AST_ASSERT, ASSERT_START_TEXT, 0, 0);
     }
     if (b === 122u8) {
       // 'z'
       this.pos += 1;
-      return Ok(this.ast.addNode(AST_ASSERT, ASSERT_END_TEXT, 0, 0));
+      return this.ast.addNode(AST_ASSERT, ASSERT_END_TEXT, 0, 0);
     }
     if (b === 98u8) {
       // 'b'
       this.pos += 1;
-      return Ok(this.ast.addNode(AST_ASSERT, ASSERT_WORD_BOUND, 0, 0));
+      return this.ast.addNode(AST_ASSERT, ASSERT_WORD_BOUND, 0, 0);
     }
     if (b === 66u8) {
       // 'B'
       this.pos += 1;
-      return Ok(this.ast.addNode(AST_ASSERT, ASSERT_NOT_WORD_BOUND, 0, 0));
+      return this.ast.addNode(AST_ASSERT, ASSERT_NOT_WORD_BOUND, 0, 0);
     }
     if (b === 100u8) {
       // 'd'
       this.pos += 1;
-      return Ok(this.ast.addNode(AST_PERL, PERL_D, 0, 0));
+      return this.ast.addNode(AST_PERL, PERL_D, 0, 0);
     }
     if (b === 68u8) {
       // 'D'
       this.pos += 1;
-      return Ok(this.ast.addNode(AST_PERL, PERL_NOT_D, 0, 0));
+      return this.ast.addNode(AST_PERL, PERL_NOT_D, 0, 0);
     }
     if (b === 119u8) {
       // 'w'
       this.pos += 1;
-      return Ok(this.ast.addNode(AST_PERL, PERL_W, 0, 0));
+      return this.ast.addNode(AST_PERL, PERL_W, 0, 0);
     }
     if (b === 87u8) {
       // 'W'
       this.pos += 1;
-      return Ok(this.ast.addNode(AST_PERL, PERL_NOT_W, 0, 0));
+      return this.ast.addNode(AST_PERL, PERL_NOT_W, 0, 0);
     }
     if (b === 115u8) {
       // 's'
       this.pos += 1;
-      return Ok(this.ast.addNode(AST_PERL, PERL_S, 0, 0));
+      return this.ast.addNode(AST_PERL, PERL_S, 0, 0);
     }
     if (b === 83u8) {
       // 'S'
       this.pos += 1;
-      return Ok(this.ast.addNode(AST_PERL, PERL_NOT_S, 0, 0));
+      return this.ast.addNode(AST_PERL, PERL_NOT_S, 0, 0);
     }
-    const cp = this.parseCharEscape(start)?;
-    return Ok(this.makeLiteral(cp));
+    const cp = this.parseCharEscape(start);
+    if (cp === ERR) {
+      return ERR;
+    }
+    return this.makeLiteral(cp);
   }
 
-  private parseCharEscape(escStart: i32): Result<i32, RegexError> {
+  private parseCharEscape(escStart: i32): i32 {
     if (this.atEnd()) {
-      return this.err("incomplete escape sequence", escStart);
+      return this.fail("incomplete escape sequence", escStart);
     }
     const b = this.peekByte();
     if (b === 110u8) {
       // 'n'
       this.pos += 1;
-      return Ok(10);
+      return 10;
     }
     if (b === 114u8) {
       // 'r'
       this.pos += 1;
-      return Ok(13);
+      return 13;
     }
     if (b === 116u8) {
       // 't'
       this.pos += 1;
-      return Ok(9);
+      return 9;
     }
     if (b === 102u8) {
       // 'f'
       this.pos += 1;
-      return Ok(12);
+      return 12;
     }
     if (b === 118u8) {
       // 'v'
       this.pos += 1;
-      return Ok(11);
+      return 11;
     }
     if (b === 97u8) {
       // 'a'
       this.pos += 1;
-      return Ok(7);
+      return 7;
     }
     if (b === 120u8) {
       // 'x'
@@ -1104,19 +1206,19 @@ class Parser {
       return this.parseHexEscape(escStart, 8);
     }
     if (b >= 48u8 && b <= 57u8) {
-      return this.err("backreferences and octal escapes are not supported", escStart);
+      return this.fail("backreferences and octal escapes are not supported", escStart);
     }
     if (isAsciiLetter(b as i32)) {
       const ch = this.pat.slice(this.pos, this.pos + 1);
-      return this.err(`unrecognized escape sequence '\\${ch}'`, escStart);
+      return this.fail(`unrecognized escape sequence '\\${ch}'`, escStart);
     }
     if (b >= 128u8) {
-      return this.err("unrecognized escape sequence", escStart);
+      return this.fail("unrecognized escape sequence", escStart);
     }
-    return Ok(this.nextCp());
+    return this.nextCp();
   }
 
-  private parseHexEscape(escStart: i32, fixedDigits: i32): Result<i32, RegexError> {
+  private parseHexEscape(escStart: i32, fixedDigits: i32): i32 {
     if (!this.atEnd() && this.peekByte() === 123u8) {
       // '{'
       this.pos += 1;
@@ -1125,45 +1227,45 @@ class Parser {
       while (!this.atEnd() && this.peekByte() !== 125u8) {
         const d = hexVal(this.peekByte() as i32);
         if (d < 0) {
-          return this.err("invalid hexadecimal escape digit", this.pos);
+          return this.fail("invalid hexadecimal escape digit", this.pos);
         }
         if (count >= 8) {
-          return this.err("hexadecimal escape out of Unicode range", escStart);
+          return this.fail("hexadecimal escape out of Unicode range", escStart);
         }
         val = (val << 4) | d;
         count++;
         this.pos += 1;
       }
       if (this.atEnd() || this.peekByte() !== 125u8 || count === 0) {
-        return this.err("invalid braced hexadecimal escape", escStart);
+        return this.fail("invalid braced hexadecimal escape", escStart);
       }
       this.pos += 1;
       if (!isValidScalar(val)) {
-        return this.err("invalid Unicode scalar value in escape", escStart);
+        return this.fail("invalid Unicode scalar value in escape", escStart);
       }
-      return Ok(val);
+      return val;
     }
     let val: i32 = 0;
     let i: i32 = 0;
     while (i < fixedDigits) {
       if (this.atEnd()) {
-        return this.err("incomplete hexadecimal escape", escStart);
+        return this.fail("incomplete hexadecimal escape", escStart);
       }
       const d = hexVal(this.peekByte() as i32);
       if (d < 0) {
-        return this.err("invalid hexadecimal escape digit", this.pos);
+        return this.fail("invalid hexadecimal escape digit", this.pos);
       }
       val = (val << 4) | d;
       this.pos += 1;
       i++;
     }
     if (!isValidScalar(val)) {
-      return this.err("invalid Unicode scalar value in escape", escStart);
+      return this.fail("invalid Unicode scalar value in escape", escStart);
     }
-    return Ok(val);
+    return val;
   }
 
-  private parseClass(): Result<i32, RegexError> {
+  private parseClass(): i32 {
     const start = this.pos;
     this.pos += 1; // skip '['
     let negated = false;
@@ -1195,25 +1297,25 @@ class Parser {
         }
         this.pos += 1;
         if (los.length > MAX_CLASS_RANGES) {
-          return this.err("character class exceeds maximum range count", start);
+          return this.fail("character class exceeds maximum range count", start);
         }
         if (this.flagI) {
           expandAsciiCase(los, his);
         }
         normalizeRanges(los, his);
-        return Ok(this.ast.addClass({ negated: negated, los: los, his: his }));
+        return this.ast.addClass({ negated: negated, los: los, his: his });
       }
       first = false;
 
       if (b === 91u8) {
-        return this.err("nested character classes are not supported in std/regex v0", this.pos);
+        return this.fail("nested character classes are not supported in std/regex v0", this.pos);
       }
       if (this.pos + 1 < this.len) {
         const n1 = byteAt(this.pat, this.pos + 1);
         if ((b === 38u8 && n1 === 38u8) || (b === 126u8 && n1 === 126u8) || (b === 45u8 && n1 === 45u8)) {
           // `&&`, `~~` and `--` are set operations in the `regex` crate; refusing them is
           // better than reading them as literals and matching something else.
-          return this.err("character class set operations (&&, --, ~~) are not supported in std/regex v0", this.pos);
+          return this.fail("character class set operations (&&, --, ~~) are not supported in std/regex v0", this.pos);
         }
       }
       if (
@@ -1222,7 +1324,7 @@ class Parser {
         this.pos + 1 < this.len &&
         byteAt(this.pat, this.pos + 1) !== 93u8
       ) {
-        return this.err("invalid character class range: a Perl class cannot start a range", this.pos);
+        return this.fail("invalid character class range: a Perl class cannot start a range", this.pos);
       }
       afterPerl = false;
 
@@ -1236,12 +1338,15 @@ class Parser {
       ) {
         const dashPos = this.pos;
         this.pos += 1; // skip '-'
-        const endItem = this.parseClassSingleItem(dashPos)?;
+        const endItem = this.parseClassSingleItem(dashPos);
+        if (endItem === ERR) {
+          return ERR;
+        }
         if (endItem < 0) {
-          return this.err("invalid character class range", dashPos);
+          return this.fail("invalid character class range", dashPos);
         }
         if (endItem < pendingCp) {
-          return this.err("invalid character class range: start > end", dashPos);
+          return this.fail("invalid character class range: start > end", dashPos);
         }
         pushRange(los, his, pendingCp, endItem);
         pendingCp = -1;
@@ -1258,7 +1363,7 @@ class Parser {
         const escStart = this.pos;
         this.pos += 1;
         if (this.atEnd()) {
-          return this.err("unclosed character class", start);
+          return this.fail("unclosed character class", start);
         }
         const eb = this.peekByte();
         if (eb === 100u8) {
@@ -1307,47 +1412,50 @@ class Parser {
           this.pos += 1;
           pendingCp = 8;
         } else if (eb === 112u8 || eb === 80u8) {
-          return this.err(
+          return this.fail(
             "Unicode character property classes (\\p{...}) are not supported in std/regex v0",
             escStart,
           );
         } else {
-          pendingCp = this.parseCharEscape(escStart)?;
+          pendingCp = this.parseCharEscape(escStart);
+          if (pendingCp === ERR) {
+            return ERR;
+          }
         }
       } else {
         pendingCp = this.nextCp();
       }
       if (los.length > MAX_CLASS_RANGES) {
-        return this.err("character class exceeds maximum range count", start);
+        return this.fail("character class exceeds maximum range count", start);
       }
     }
-    return this.err("unclosed character class", start);
+    return this.fail("unclosed character class", start);
   }
 
   // Returns >= 0 for a single code point, or -1 if a Perl class (\d, \w, \s, ...) was seen.
-  private parseClassSingleItem(ctxPos: i32): Result<i32, RegexError> {
+  private parseClassSingleItem(ctxPos: i32): i32 {
     if (this.atEnd()) {
-      return this.err("unclosed character class", ctxPos);
+      return this.fail("unclosed character class", ctxPos);
     }
     if (this.peekByte() !== 92u8) {
-      return Ok(this.nextCp());
+      return this.nextCp();
     }
     const escStart = this.pos;
     this.pos += 1;
     if (this.atEnd()) {
-      return this.err("incomplete escape sequence", escStart);
+      return this.fail("incomplete escape sequence", escStart);
     }
     const eb = this.peekByte();
     if (eb === 100u8 || eb === 68u8 || eb === 119u8 || eb === 87u8 || eb === 115u8 || eb === 83u8) {
       this.pos += 1;
-      return Ok(-1);
+      return -1;
     }
     if (eb === 98u8) {
       this.pos += 1;
-      return Ok(8);
+      return 8;
     }
     if (eb === 112u8 || eb === 80u8) {
-      return this.err(
+      return this.fail(
         "Unicode character property classes (\\p{...}) are not supported in std/regex v0",
         escStart,
       );
@@ -1391,12 +1499,12 @@ function astCanBeEmpty(ast: AstArena, id: i32): bool {
       }
       return false;
     }
-    case AST_REPEAT: {
-      const meta = ast.lists[a];
-      if (meta[1] === 0 || meta[2] === 0) {
+    case AST_REPEAT:
+    case AST_REPEAT_LAZY: {
+      if (ast.b[id] === 0 || ast.c[id] === 0) {
         return true;
       }
-      return astCanBeEmpty(ast, meta[0]);
+      return astCanBeEmpty(ast, a);
     }
     case AST_CAPTURE:
       return astCanBeEmpty(ast, ast.b[id]);
@@ -1449,17 +1557,19 @@ function astNfaSize(ast: AstArena, id: i32): i64 {
       }
       return total;
     }
-    case AST_REPEAT: {
-      const meta = ast.lists[a];
-      const minRep = meta[1] as i64;
-      const maxRep = meta[2] as i64;
+    case AST_RUN:
+      return ast.b[id] as i64;
+    case AST_REPEAT:
+    case AST_REPEAT_LAZY: {
+      const minRep = ast.b[id] as i64;
+      const maxRep = ast.c[id] as i64;
       if (maxRep === 0) {
         return 1;
       }
-      const c = astNfaSize(ast, meta[0]);
+      const c = astNfaSize(ast, a);
       if (maxRep < 0) {
         if (minRep === 0) {
-          return satAdd(c, astCanBeEmpty(ast, meta[0]) ? 2 : 1);
+          return satAdd(c, astCanBeEmpty(ast, a) ? 2 : 1);
         }
         return satAdd(satMul(c, minRep), 1);
       }
@@ -1486,15 +1596,9 @@ const OP_DOT_ALL: i32 = 9;
 const OP_CLASS: i32 = 10;
 const OP_PERL: i32 = 11;
 
-struct Frag {
-  start: i32;
-  singleExit: i32;
-  exits: i32[] | null;
-}
-
-function makeSingleFrag(start: i32, exitCode: i32): Frag {
-  return { start: start, singleExit: exitCode, exits: null };
-}
+// A compiled fragment is its start state (the return value of the compile methods) plus its open
+// exits, left in the `fx` / `fxs` fields of `Compiler`: `fx` is a single exit code (>= 0), or -1
+// when the exits are the list `fxs`. No fragment object is allocated (8.Perf.2f).
 
 class Compiler {
   ast: AstArena;
@@ -1504,6 +1608,8 @@ class Compiler {
   out2: i32[] = [];
   hasAsserts: bool = false;
   err: RegexError | null = null;
+  fx: i32 = -1;
+  fxs: i32[] | null = null;
 
   constructor(ast: AstArena) {
     this.ast = ast;
@@ -1540,312 +1646,353 @@ class Compiler {
     }
   }
 
-  private patch(frag: Frag, target: i32): void {
+  // Points the exits (`single`, or the list `exits` when `single` is -1) at `target`.
+  private patch(single: i32, exits: i32[] | null, target: i32): void {
     if (target < 0) {
       return;
     }
-    if (frag.singleExit >= 0) {
-      this.patchCode(frag.singleExit, target);
+    if (single >= 0) {
+      this.patchCode(single, target);
       return;
     }
-    const ex = frag.exits;
-    if (ex === null) {
+    if (exits === null) {
       return;
     }
     let i: i32 = 0;
-    const n = ex.length;
+    const n = exits.length;
     while (i < n) {
-      this.patchCode(ex[i], target);
+      this.patchCode(exits[i], target);
       i++;
     }
   }
 
-  private appendFragExits(dst: i32[], f: Frag): void {
-    if (f.singleExit >= 0) {
-      dst.push(f.singleExit);
+  private appendExits(dst: i32[], single: i32, exits: i32[] | null): void {
+    if (single >= 0) {
+      dst.push(single);
       return;
     }
-    const ex = f.exits;
-    if (ex === null) {
+    if (exits === null) {
       return;
     }
     let i: i32 = 0;
-    const n = ex.length;
+    const n = exits.length;
     while (i < n) {
-      dst.push(ex[i]);
+      dst.push(exits[i]);
       i++;
     }
   }
 
-  private mergeExits(a: Frag, b: Frag): i32[] {
-    const out: i32[] = [];
-    this.appendFragExits(out, a);
-    this.appendFragExits(out, b);
-    return out;
+  // The result of a failed compile step.
+  private bad(): i32 {
+    this.fx = -1;
+    this.fxs = null;
+    return -1;
+  }
+
+  // A fragment of one state `s` whose exit is its first out edge.
+  private one(s: i32): i32 {
+    this.fx = s * 2;
+    this.fxs = null;
+    return s;
   }
 
   compile(rootId: i32): Result<i32, RegexError> {
-    const f = this.compileNode(rootId);
+    const start = this.compileNode(rootId);
     const e1 = this.err;
     if (e1 !== null) {
       return Err(e1);
     }
+    const single = this.fx;
+    const exits = this.fxs;
     const matchId = this.emit(OP_MATCH, 0, -1, -1);
     const e2 = this.err;
     if (e2 !== null) {
       return Err(e2);
     }
-    this.patch(f, matchId);
-    return Ok(f.start);
+    this.patch(single, exits, matchId);
+    return Ok(start);
   }
 
-  private compileNode(nodeId: i32): Frag {
+  private compileNode(nodeId: i32): i32 {
     if (this.err !== null) {
-      return makeSingleFrag(-1, -1);
+      return this.bad();
     }
     const kind = this.ast.kinds[nodeId];
     const a = this.ast.a[nodeId];
     const b = this.ast.b[nodeId];
 
     switch (kind) {
-      case AST_EMPTY: {
-        const s = this.emit(OP_JUMP, 0, -1, -1);
-        return makeSingleFrag(s, s * 2);
-      }
-      case AST_CHAR: {
-        const s = this.emit(OP_CHAR, a, -1, -1);
-        return makeSingleFrag(s, s * 2);
-      }
-      case AST_CHAR_CI: {
-        const s = this.emit(OP_CHAR_CI, a, -1, -1);
-        return makeSingleFrag(s, s * 2);
-      }
-      case AST_DOT: {
-        const s = this.emit(OP_DOT, 0, -1, -1);
-        return makeSingleFrag(s, s * 2);
-      }
-      case AST_DOT_ALL: {
-        const s = this.emit(OP_DOT_ALL, 0, -1, -1);
-        return makeSingleFrag(s, s * 2);
-      }
-      case AST_CLASS: {
-        const s = this.emit(OP_CLASS, a, -1, -1);
-        return makeSingleFrag(s, s * 2);
-      }
-      case AST_PERL: {
-        const s = this.emit(OP_PERL, a, -1, -1);
-        return makeSingleFrag(s, s * 2);
-      }
+      case AST_EMPTY:
+        return this.one(this.emit(OP_JUMP, 0, -1, -1));
+      case AST_CHAR:
+        return this.one(this.emit(OP_CHAR, a, -1, -1));
+      case AST_CHAR_CI:
+        return this.one(this.emit(OP_CHAR_CI, a, -1, -1));
+      case AST_DOT:
+        return this.one(this.emit(OP_DOT, 0, -1, -1));
+      case AST_DOT_ALL:
+        return this.one(this.emit(OP_DOT_ALL, 0, -1, -1));
+      case AST_CLASS:
+        return this.one(this.emit(OP_CLASS, a, -1, -1));
+      case AST_PERL:
+        return this.one(this.emit(OP_PERL, a, -1, -1));
       case AST_ASSERT: {
         this.hasAsserts = true;
-        const s = this.emit(OP_ASSERT, a, -1, -1);
-        return makeSingleFrag(s, s * 2);
+        return this.one(this.emit(OP_ASSERT, a, -1, -1));
       }
       case AST_CAPTURE: {
         // Explicit group index g >= 1 maps to slots 2*(g-1) and 2*(g-1)+1.
         const slotBase = (a - 1) * 2;
         const open = this.emit(OP_CAPTURE, slotBase, -1, -1);
         if (open < 0) {
-          return makeSingleFrag(-1, -1);
+          return this.bad();
         }
-        const inner = this.compileNode(b);
+        const innerStart = this.compileNode(b);
         if (this.err !== null) {
-          return makeSingleFrag(-1, -1);
+          return this.bad();
         }
+        const innerX = this.fx;
+        const innerXs = this.fxs;
         const close = this.emit(OP_CAPTURE, slotBase + 1, -1, -1);
         if (close < 0) {
-          return makeSingleFrag(-1, -1);
+          return this.bad();
         }
-        this.out1[open] = inner.start;
-        this.patch(inner, close);
-        return makeSingleFrag(open, close * 2);
+        this.out1[open] = innerStart;
+        this.patch(innerX, innerXs, close);
+        this.fx = close * 2;
+        this.fxs = null;
+        return open;
       }
       case AST_CONCAT: {
         const items = this.ast.lists[a];
-        const first = this.compileNode(items[0]);
+        const start = this.compileNode(items[0]);
         if (this.err !== null) {
-          return makeSingleFrag(-1, -1);
+          return this.bad();
         }
-        const start = first.start;
-        let tail = first;
+        let tailX = this.fx;
+        let tailXs = this.fxs;
         let i: i32 = 1;
         while (i < items.length) {
-          const next = this.compileNode(items[i]);
+          const nextStart = this.compileNode(items[i]);
           if (this.err !== null) {
-            return makeSingleFrag(-1, -1);
+            return this.bad();
           }
-          this.patch(tail, next.start);
-          tail = next;
+          this.patch(tailX, tailXs, nextStart);
+          tailX = this.fx;
+          tailXs = this.fxs;
           i++;
         }
-        return { start: start, singleExit: tail.singleExit, exits: tail.exits };
+        this.fx = tailX;
+        this.fxs = tailXs;
+        return start;
       }
       case AST_ALT: {
         // Compile every branch, then chain the splits right to left (`a | (b | (c | d))`):
         // same priority order as a left fold, but the exits are gathered once, in O(K).
         const branches = this.ast.lists[a];
-        const frags: Frag[] = [];
+        const starts: i32[] = [];
         const allExits: i32[] = [];
         let i: i32 = 0;
         while (i < branches.length) {
-          const f = this.compileNode(branches[i]);
+          const s = this.compileNode(branches[i]);
           if (this.err !== null) {
-            return makeSingleFrag(-1, -1);
+            return this.bad();
           }
-          this.appendFragExits(allExits, f);
-          frags.push(f);
+          this.appendExits(allExits, this.fx, this.fxs);
+          starts.push(s);
           i++;
         }
-        let startId = frags[branches.length - 1].start;
+        let startId = starts[branches.length - 1];
         i = branches.length - 2;
         while (i >= 0) {
-          const sp = this.emit(OP_SPLIT, 0, frags[i].start, startId);
+          const sp = this.emit(OP_SPLIT, 0, starts[i], startId);
           if (sp < 0) {
-            return makeSingleFrag(-1, -1);
+            return this.bad();
           }
           startId = sp;
           i--;
         }
-        return { start: startId, singleExit: -1, exits: allExits };
+        this.fx = -1;
+        this.fxs = allExits;
+        return startId;
       }
-      case AST_REPEAT: {
-        const meta = this.ast.lists[a];
-        const child = meta[0];
-        const minRep = meta[1];
-        const maxRep = meta[2];
-        const lazy = meta[3] !== 0;
-        return this.compileRepeat(child, minRep, maxRep, lazy);
+      case AST_REPEAT:
+        return this.compileRepeat(a, b, this.ast.c[nodeId], false);
+      case AST_REPEAT_LAZY:
+        return this.compileRepeat(a, b, this.ast.c[nodeId], true);
+      case AST_RUN: {
+        // One `OP_CHAR` / `OP_CHAR_CI` state per byte, each pointing at the next.
+        const ci = this.ast.c[nodeId] !== 0;
+        const first = this.ops.length;
+        let prev: i32 = -1;
+        let j: i32 = 0;
+        while (j < b) {
+          const cp = byteAt(this.ast.pat, a + j) as i32;
+          const s = ci && isAsciiLetter(cp)
+            ? this.emit(OP_CHAR_CI, toAsciiLowerCp(cp), -1, -1)
+            : this.emit(OP_CHAR, cp, -1, -1);
+          if (s < 0) {
+            return this.bad();
+          }
+          if (prev >= 0) {
+            this.out1[prev] = s;
+          }
+          prev = s;
+          j++;
+        }
+        this.fx = prev * 2;
+        this.fxs = null;
+        return first;
       }
       default: {
         const s = this.emit(OP_FAIL, 0, -1, -1);
-        return { start: s, singleExit: -1, exits: null };
+        this.fx = -1;
+        this.fxs = null;
+        return s;
       }
     }
   }
 
-  private compileStar(child: i32, lazy: bool): Frag {
-    const inner = this.compileNode(child);
+  private compileStar(child: i32, lazy: bool): i32 {
+    const innerStart = this.compileNode(child);
     if (this.err !== null) {
-      return makeSingleFrag(-1, -1);
+      return this.bad();
     }
+    const innerX = this.fx;
+    const innerXs = this.fxs;
     const sp = this.emit(OP_SPLIT, 0, -1, -1);
     if (sp < 0) {
-      return makeSingleFrag(-1, -1);
+      return this.bad();
     }
-    this.patch(inner, sp);
+    this.patch(innerX, innerXs, sp);
     if (astCanBeEmpty(this.ast, child)) {
       // `x*` over an expression that can match the empty string is compiled as `(x+)?`,
       // like the `regex` crate: the exit taken after an empty iteration then has the
       // priority of that iteration, not the lowest one (`(a*?)*` matches "" first).
       const q = this.emit(OP_SPLIT, 0, -1, -1);
       if (q < 0) {
-        return makeSingleFrag(-1, -1);
+        return this.bad();
       }
       const exits: i32[] = [];
       if (lazy) {
-        this.out2[sp] = inner.start;
-        this.out2[q] = inner.start;
+        this.out2[sp] = innerStart;
+        this.out2[q] = innerStart;
         exits.push(sp * 2);
         exits.push(q * 2);
       } else {
-        this.out1[sp] = inner.start;
-        this.out1[q] = inner.start;
+        this.out1[sp] = innerStart;
+        this.out1[q] = innerStart;
         exits.push(sp * 2 + 1);
         exits.push(q * 2 + 1);
       }
-      return { start: q, singleExit: -1, exits: exits };
+      this.fx = -1;
+      this.fxs = exits;
+      return q;
     }
+    this.fxs = null;
     if (lazy) {
-      this.out2[sp] = inner.start;
-      return makeSingleFrag(sp, sp * 2);
+      this.out2[sp] = innerStart;
+      this.fx = sp * 2;
+    } else {
+      this.out1[sp] = innerStart;
+      this.fx = sp * 2 + 1;
     }
-    this.out1[sp] = inner.start;
-    return makeSingleFrag(sp, sp * 2 + 1);
+    return sp;
   }
 
-  private compilePlus(child: i32, lazy: bool): Frag {
-    const inner = this.compileNode(child);
+  private compilePlus(child: i32, lazy: bool): i32 {
+    const innerStart = this.compileNode(child);
     if (this.err !== null) {
-      return makeSingleFrag(-1, -1);
+      return this.bad();
     }
+    const innerX = this.fx;
+    const innerXs = this.fxs;
     const sp = this.emit(OP_SPLIT, 0, -1, -1);
     if (sp < 0) {
-      return makeSingleFrag(-1, -1);
+      return this.bad();
     }
-    this.patch(inner, sp);
+    this.patch(innerX, innerXs, sp);
+    this.fxs = null;
     if (lazy) {
-      this.out2[sp] = inner.start;
-      return makeSingleFrag(inner.start, sp * 2);
+      this.out2[sp] = innerStart;
+      this.fx = sp * 2;
+    } else {
+      this.out1[sp] = innerStart;
+      this.fx = sp * 2 + 1;
     }
-    this.out1[sp] = inner.start;
-    return makeSingleFrag(inner.start, sp * 2 + 1);
+    return innerStart;
   }
 
-  private compileRepeat(child: i32, minRep: i32, maxRep: i32, lazy: bool): Frag {
+  private compileRepeat(child: i32, minRep: i32, maxRep: i32, lazy: bool): i32 {
     if (maxRep === 0) {
-      const s = this.emit(OP_JUMP, 0, -1, -1);
-      return makeSingleFrag(s, s * 2);
+      return this.one(this.emit(OP_JUMP, 0, -1, -1));
     }
     if (maxRep < 0) {
       if (minRep === 0) {
         return this.compileStar(child, lazy);
       }
-      let acc = this.compileNode(child);
+      const start = this.compileNode(child);
       if (this.err !== null) {
-        return makeSingleFrag(-1, -1);
+        return this.bad();
       }
-      const start = acc.start;
+      let accX = this.fx;
+      let accXs = this.fxs;
       let i: i32 = 1;
       while (i < minRep - 1) {
-        const next = this.compileNode(child);
+        const nextStart = this.compileNode(child);
         if (this.err !== null) {
-          return makeSingleFrag(-1, -1);
+          return this.bad();
         }
-        this.patch(acc, next.start);
-        acc = next;
+        this.patch(accX, accXs, nextStart);
+        accX = this.fx;
+        accXs = this.fxs;
         i++;
       }
       if (minRep === 1) {
         // Rewrite `child+` directly using a single copy + back-edge split.
         const sp = this.emit(OP_SPLIT, 0, -1, -1);
         if (sp < 0) {
-          return makeSingleFrag(-1, -1);
+          return this.bad();
         }
-        this.patch(acc, sp);
+        this.patch(accX, accXs, sp);
+        this.fxs = null;
         if (lazy) {
           this.out2[sp] = start;
-          return makeSingleFrag(start, sp * 2);
+          this.fx = sp * 2;
+        } else {
+          this.out1[sp] = start;
+          this.fx = sp * 2 + 1;
         }
-        this.out1[sp] = start;
-        return makeSingleFrag(start, sp * 2 + 1);
+        return start;
       }
-      const tail = this.compilePlus(child, lazy);
+      const tailStart = this.compilePlus(child, lazy);
       if (this.err !== null) {
-        return makeSingleFrag(-1, -1);
+        return this.bad();
       }
-      this.patch(acc, tail.start);
-      return { start: start, singleExit: tail.singleExit, exits: tail.exits };
+      this.patch(accX, accXs, tailStart);
+      return start;
     }
 
     // Bounded {minRep, maxRep}
     let hasAcc = false;
     let accStart: i32 = -1;
-    let accTail: Frag = makeSingleFrag(-1, -1);
+    let accX: i32 = -1;
+    let accXs: i32[] | null = null;
 
     let i: i32 = 0;
     while (i < minRep) {
       const part = this.compileNode(child);
       if (this.err !== null) {
-        return makeSingleFrag(-1, -1);
+        return this.bad();
       }
       if (!hasAcc) {
-        accStart = part.start;
-        accTail = part;
+        accStart = part;
         hasAcc = true;
       } else {
-        this.patch(accTail, part.start);
-        accTail = part;
+        this.patch(accX, accXs, part);
       }
+      accX = this.fx;
+      accXs = this.fxs;
       i++;
     }
 
@@ -1854,52 +2001,71 @@ class Compiler {
       // ones, as in the `regex` crate (a chain of independent `x?` would add lower-priority
       // paths that run an empty `x` after a skip and so change captures).
       const exits: i32[] = [];
-      let lastInner: Frag = makeSingleFrag(-1, -1);
+      let lastX: i32 = -1;
+      let lastXs: i32[] | null = null;
       let k: i32 = minRep;
       while (k < maxRep) {
         const sp = this.emit(OP_SPLIT, 0, -1, -1);
         if (sp < 0) {
-          return makeSingleFrag(-1, -1);
+          return this.bad();
         }
-        const inner = this.compileNode(child);
+        const innerStart = this.compileNode(child);
         if (this.err !== null) {
-          return makeSingleFrag(-1, -1);
+          return this.bad();
         }
+        const innerX = this.fx;
+        const innerXs = this.fxs;
         if (lazy) {
-          this.out2[sp] = inner.start;
+          this.out2[sp] = innerStart;
           exits.push(sp * 2);
         } else {
-          this.out1[sp] = inner.start;
+          this.out1[sp] = innerStart;
           exits.push(sp * 2 + 1);
         }
         if (k === minRep) {
           if (hasAcc) {
-            this.patch(accTail, sp);
+            this.patch(accX, accXs, sp);
           } else {
             accStart = sp;
             hasAcc = true;
           }
         } else {
-          this.patch(lastInner, sp);
+          this.patch(lastX, lastXs, sp);
         }
-        lastInner = inner;
+        lastX = innerX;
+        lastXs = innerXs;
         k++;
       }
-      this.appendFragExits(exits, lastInner);
-      return { start: accStart, singleExit: -1, exits: exits };
+      this.appendExits(exits, lastX, lastXs);
+      this.fx = -1;
+      this.fxs = exits;
+      return accStart;
     }
 
     if (!hasAcc) {
-      const s = this.emit(OP_JUMP, 0, -1, -1);
-      return makeSingleFrag(s, s * 2);
+      return this.one(this.emit(OP_JUMP, 0, -1, -1));
     }
-    return { start: accStart, singleExit: accTail.singleExit, exits: accTail.exits };
+    this.fx = accX;
+    this.fxs = accXs;
+    return accStart;
   }
 }
 
 // -----------------------------------------------------------------------------
 // Static NFA analyses (start-anchor & ASCII prefix-byte prefilter)
 // -----------------------------------------------------------------------------
+
+// `n` bits, 32 to an `i32` word.
+function makeBitset(n: i32): i32[] {
+  const words: i32[] = [];
+  const w = (n + 31) >> 5;
+  let i: i32 = 0;
+  while (i < w) {
+    words.push(0);
+    i++;
+  }
+  return words;
+}
 
 function computeStartAnchored(
   ops: i32[],
@@ -1909,20 +2075,15 @@ function computeStartAnchored(
   startId: i32,
 ): bool {
   const n = ops.length;
-  const seen: bool[] = [];
-  let i: i32 = 0;
-  while (i < n) {
-    seen.push(false);
-    i++;
-  }
+  const seen = makeBitset(n);
   const stack: i32[] = [startId];
   while (stack.length > 0) {
     const s = stack[stack.length - 1];
     stack.pop();
-    if (s < 0 || seen[s]) {
+    if (s < 0 || (seen[s >> 5] & (1 << (s & 31))) !== 0) {
       continue;
     }
-    seen[s] = true;
+    seen[s >> 5] = seen[s >> 5] | (1 << (s & 31));
     const op = ops[s];
     if (op === OP_FAIL) {
       continue;
@@ -1946,21 +2107,16 @@ function computeStartAnchored(
 
 function computePrefixByte(ops: i32[], args: i32[], out1: i32[], out2: i32[], startId: i32): i32 {
   const n = ops.length;
-  const seen: bool[] = [];
-  let i: i32 = 0;
-  while (i < n) {
-    seen.push(false);
-    i++;
-  }
+  const seen = makeBitset(n);
   let candidate: i32 = -1;
   const stack: i32[] = [startId];
   while (stack.length > 0) {
     const s = stack[stack.length - 1];
     stack.pop();
-    if (s < 0 || seen[s]) {
+    if (s < 0 || (seen[s >> 5] & (1 << (s & 31))) !== 0) {
       continue;
     }
-    seen[s] = true;
+    seen[s >> 5] = seen[s >> 5] | (1 << (s & 31));
     const op = ops[s];
     if (op === OP_FAIL) {
       continue;
