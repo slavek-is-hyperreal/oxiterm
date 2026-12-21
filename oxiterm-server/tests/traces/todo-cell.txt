@@ -18,7 +18,7 @@ grid:
   |           └─────────┘|
   |           []|
   |           Tasks|
-  |           - {item}|
+  ||
   ||
   ||
   ||
@@ -72,7 +72,7 @@ grid:
   |           └─────────┘|
   |           [milk]|
   |           Tasks|
-  |           - {item}|
+  ||
   ||
   ||
   ||
@@ -126,7 +126,7 @@ grid:
   |           └──────────┘|
   |           [milk, eggs]|
   |           Tasks|
-  |           - {item}|
+  ||
   ||
   ||
   ||
@@ -169,19 +169,19 @@ grid:
   ||
   ||
   ||
-  |           ┌──────────────────┐|
-  |          >│Add milk          │<|
-  |           └──────────────────┘|
-  |           ┌──────────────────┐|
-  |           │Add eggs          │|
-  |           └──────────────────┘|
-  |           ┌──────────────────┐|
-  |           │Clear all         │|
-  |           └──────────────────┘|
+  |           ┌──────────┐|
+  |          >│Add milk  │<|
+  |           └──────────┘|
+  |           ┌──────────┐|
+  |           │Add eggs  │|
+  |           └──────────┘|
+  |           ┌──────────┐|
+  |           │Clear all │|
+  |           └──────────┘|
   |           [milk, eggs]|
   |           Tasks|
-  |           - {item}- milk- eggs|
-  ||
+  |           - milk|
+  |           - eggs|
   ||
   ||
   ||
@@ -194,7 +194,7 @@ grid:
   style 1: 0-79 fg=c15 bg=c0
   style 2: 0-79 fg=c15 bg=c0
   style 3: 0-79 fg=c15 bg=c0
-  style 4: 0-9 fg=c15 bg=c0 | 10-10 fg=c51 bg=reset bold | 11-30 fg=c15 bg=c0 | 31-31 fg=c51 bg=reset bold | 32-79 fg=c15 bg=c0
+  style 4: 0-9 fg=c15 bg=c0 | 10-10 fg=c51 bg=reset bold | 11-22 fg=c15 bg=c0 | 23-23 fg=c51 bg=reset bold | 24-79 fg=c15 bg=c0
   style 5: 0-79 fg=c15 bg=c0
   style 6: 0-79 fg=c15 bg=c0
   style 7: 0-79 fg=c15 bg=c0
@@ -223,20 +223,20 @@ grid:
   ||
   ||
   ||
-  |           ┌────────────────────────┐|
-  |          >│Add milk                │<|
-  |           └────────────────────────┘|
-  |           ┌────────────────────────┐|
-  |           │Add eggs                │|
-  |           └────────────────────────┘|
-  |           ┌────────────────────────┐|
-  |           │Clear all               │|
-  |           └────────────────────────┘|
+  |           ┌────────────────┐|
+  |          >│Add milk        │<|
+  |           └────────────────┘|
+  |           ┌────────────────┐|
+  |           │Add eggs        │|
+  |           └────────────────┘|
+  |           ┌────────────────┐|
+  |           │Clear all       │|
+  |           └────────────────┘|
   |           [milk, eggs, milk]|
   |           Tasks|
-  |           - {item}- milk- eggs- milk|
-  ||
-  ||
+  |           - milk|
+  |           - eggs|
+  |           - milk|
   ||
   ||
   ||
@@ -248,7 +248,7 @@ grid:
   style 1: 0-79 fg=c15 bg=c0
   style 2: 0-79 fg=c15 bg=c0
   style 3: 0-79 fg=c15 bg=c0
-  style 4: 0-9 fg=c15 bg=c0 | 10-10 fg=c51 bg=reset bold | 11-36 fg=c15 bg=c0 | 37-37 fg=c51 bg=reset bold | 38-79 fg=c15 bg=c0
+  style 4: 0-9 fg=c15 bg=c0 | 10-10 fg=c51 bg=reset bold | 11-28 fg=c15 bg=c0 | 29-29 fg=c51 bg=reset bold | 30-79 fg=c15 bg=c0
   style 5: 0-79 fg=c15 bg=c0
   style 6: 0-79 fg=c15 bg=c0
   style 7: 0-79 fg=c15 bg=c0
@@ -288,7 +288,7 @@ grid:
   |           └─────────┘|
   |           []|
   |           Tasks|
-  |           - {item}|
+  ||
   ||
   ||
   ||
