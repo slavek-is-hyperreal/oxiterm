@@ -272,6 +272,14 @@ fn emit_node(
 
     let (cx, cy) = if has_border { (abs_x + 1.0, abs_y + 1.0) } else { (abs_x, abs_y) };
     let (cw, ch) = if has_border { ((rw - 2.0).max(0.0), (rh - 2.0).max(0.0)) } else { (rw, rh) };
+    if let Some(spec) = node.attrs.chart.as_deref() {
+        // U.Chart: vectors in GUI mode, the legacy cell painter (with the archaic level) otherwise.
+        match mode {
+            RenderMode::Gui => list.items.extend(crate::chart::gui_items(spec, node_id, cx, cy, cw, ch, fg, bg)),
+            RenderMode::Tui => list.push(DisplayItem::Legacy { node: node_id, content: RectF::new(cx, cy, cw, ch) }),
+        }
+        return;
+    }
     match node.tag {
         NodeTag::Text | NodeTag::Button => {
             let font = fonts.get(node_id);

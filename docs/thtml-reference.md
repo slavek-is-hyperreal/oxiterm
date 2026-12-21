@@ -527,3 +527,26 @@ An item that is none of these is shown as a one-cell row with its text. Generate
 **Not supported:** column or row spans, captions, sorting, horizontal scrolling, a sticky first column, nested tables. Send rows in the order wanted.
 
 Example page: `examples/demos/table.thtml` (build list, PASS/FAIL matrix, benchmark comparison).
+
+## 15. Charts (`<chart>`)
+
+A chart is one element drawn by the UI: bars, a line or a one-row sparkline. It is a single box with no child nodes (nothing on the wire changes), drawn with block and braille characters in cell mode and vector paths in GUI mode. Design and limits: `docs/stages/U.Chart/spec.md`.
+
+```html
+<chart type="bar" orient="h" names="A,B" labels="sort,json,matmul" values="12,30,7;10,35,9.9"
+       ref="25" ref-label="limit" unit="ms" style="width: 60; height: 8;"/>
+<chart type="line" series="times" unit="s" style="width: 60; height: 10;"/>
+<chart type="spark" series="last50" style="width: 50;"/>
+```
+
+**Attributes.** `type` `bar` (default) / `line` / `spark`; `orient` `v` / `h` (bars); static data `values="1,2,3;4,5,6"` (series split by `;`, `-` is a gap) with `labels` and `names`; bound data `series="key"` and `label-key="key"` (below); `ref`, `ref-label` (a reference line, for example `ref="1"` for a ratio), `min`, `max`, `unit`, `colors`, `legend` `auto`/`on`/`off`, `alt` (accessible name). A bad attribute is a parse error. `chart` is a TCSS selector; `style="width: ..; height: .."` sizes the box.
+
+**Size.** Bars and lines default to 12 rows high; a sparkline is one row. A chart in a row container needs a `width`. Plan the height from the data: horizontal bars with two series take one row per category (30 benchmarks: `height: 34`: legend row, 30 rows, axis, tick row); with other series counts, series rows plus a gap row per category; vertical bars hold about `(width - 8) / (series + 1)` categories. Bars that do not fit are counted (`+N more`). Smaller than 12 x 4 cells shows `chart too small`.
+
+**Data from state.** `series="key"` binds a `List` state key (App Server `POST /sessions/{id}/patch`, `append:key=value` actions). Either every item is one number (a single series, newest last; `-` is a gap), or every item is a series: a JSON array of numbers, `{"name":"engine A","values":[..],"labels":[..]}`, or numbers separated by comma, semicolon or space. `label-key="when"` is a second list with one label per point. Limits: 8 series, 2000 points per series (bars keep the first points, lines and sparklines the newest), labels 40 cells; NaN, infinity and values beyond 1e15 are gaps; control characters and bidi marks are removed from labels. A table cell can be a sparkline: `{"cells":["b-1",{"spark":[3,5,4],"w":20}]}` in a `<table rows>` item. A `<chart series>` inside `<for>` is refused.
+
+**Archaic levels and accessibility.** At A3 to A5 (and lines at A2) the box shows the numbers as text, cut to the box height with `(+N more lines)`; give the chart enough rows if the paper must show everything. The accessibility tree has an `img` named by the same numbers (`--a11y` prints them), updated by every patch.
+
+**Not supported:** stacked bars, areas, scatter, log scales, tooltips, zoom, a real time axis.
+
+Example page: `examples/demos/chart.thtml` (30 benchmarks, live build durations, sparklines).

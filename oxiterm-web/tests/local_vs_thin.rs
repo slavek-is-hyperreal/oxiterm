@@ -36,6 +36,8 @@ use parking_lot::Mutex;
 const COUNTER: &str = include_str!("../../examples/demos/counter.thtml");
 const COUNTER_MOBILE: &str = include_str!("../../examples/demos/counter_mobile.thtml");
 const STATE_DEMO: &str = include_str!("../../examples/demos/state.thtml");
+const TABLE_DEMO: &str = include_str!("../../examples/demos/table.thtml");
+const CHART_DEMO: &str = include_str!("../../examples/demos/chart.thtml");
 const SANS: &str = include_str!("../../oxiterm-server/benches/pages/sans.thtml");
 const OXS_COUNTER: &str = include_str!("../../examples/oxs-counter.thtml");
 const OXS_COUNTER_SCRIPT: &str = include_str!("../../examples/oxs-counter.oxs");
@@ -57,6 +59,8 @@ fn pages() -> Vec<(String, String)> {
         ("counter_mobile.thtml".into(), COUNTER_MOBILE.into()),
         ("demos/state.thtml".into(), STATE_DEMO.into()),
         ("sans.thtml".into(), SANS.into()),
+        ("demos/table.thtml".into(), TABLE_DEMO.into()),
+        ("demos/chart.thtml".into(), CHART_DEMO.into()),
         ("app.thtml".into(), APP_PAGE.into()),
         ("go.thtml".into(), COUNTER.into()),
     ]
@@ -372,6 +376,24 @@ fn counter_demo_local_equals_thin_over_a_scripted_session() {
         assert_eq!(&wire::decode(&bytes).unwrap(), f);
     }
     eprintln!("wire encode+decode of {} frames: {:?} total", l.frames.len(), t.elapsed());
+}
+
+/// U.Table and U.Chart pages: the local core (the same code the committed browser bundle holds) and the
+/// reference session produce the same frames, and the chart paints vector items in GUI mode.
+#[test]
+fn table_and_chart_demos_local_equals_thin() {
+    for page in ["demos/table.thtml", "demos/chart.thtml"] {
+        let mut l = Local::new(page, 80, 24, false);
+        let mut r = Reference::new(page, 80, 24, false);
+        l.pump(1000);
+        r.step(1000, None);
+        assert!(!l.frames.is_empty(), "{page} paints");
+        assert_agree(&l, &r, page);
+        if page.ends_with("chart.thtml") {
+            let has_path_or_fill = l.frames.iter().flat_map(|f| f.items.iter()).any(|i| matches!(i, DisplayItem::Fill { fg, bg, .. } if fg == bg));
+            assert!(has_path_or_fill, "the chart bars are filled rectangles in GUI mode");
+        }
+    }
 }
 
 #[test]

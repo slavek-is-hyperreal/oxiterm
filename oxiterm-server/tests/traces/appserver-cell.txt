@@ -314,7 +314,7 @@ grid:
   |                                                            ╭─────────────────╮|
   | 5. Tabs & Conditional Views (bind-                         │ > Try Tabs Demo │|
   |                                                            ╰─────────────────╯|
-  |                         ▼ PgDn  line 1/22  ░░░░░░░░ 0%|
+  |                         ▼ PgDn  line 1/30  ░░░░░░░░ 0%|
   style 0: 0-79 fg=#1e293b bg=#0f172a
   style 1: 0-0 fg=#1e293b bg=#0f172a | 1-2 fg=c15 bg=#0f172a | 3-33 fg=#38bdf8 bg=#0f172a | 34-61 fg=c15 bg=#0f172a | 62-62 fg=c51 bg=reset bold | 63-76 fg=#475569 bg=#0f172a | 77-77 fg=c51 bg=reset bold | 78-78 fg=c15 bg=#0f172a | 79-79 fg=#1e293b bg=#0f172a
   style 2: 0-79 fg=#1e293b bg=#0f172a

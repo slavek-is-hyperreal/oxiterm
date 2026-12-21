@@ -162,7 +162,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.Stream | in-progress (part 1 merged: protocol, video file to the browser canvas; cameras, scenes, native and terminal sinks, `host:media@1` open) | 2026-12-13, f406026 | One frame pipe: video, cameras, server-rendered scenes |
 | U.Polyglot | todo | — | OxiUI for every language |
 | U.Table | done on dev (local-mode wasm bundle rebuild pending) | 2026-12-18, b5b5298a | Native `<table>` element ([spec](../stages/U.Table/spec.md)) |
-| U.Chart | todo | — | Native `<chart>` element |
+| U.Chart | in review | — | Native `<chart>` element |
 | U.PatchOps | todo | — | List operations in state patches (append, trim) |
 | U.Mode | todo | — | GUI as the browser default |
 | U.Text | in-progress (sub-cell scroll, mono wrap measure, focus-ring row and styled font files merged; shaper and renderers do not use the styled faces yet) | 2026-12-13, 6bce1f9 | Proportional text follow-ups |
@@ -395,14 +395,14 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 - Why: dashboards built on OxiUI (first user: the panel of [KOVAL](https://github.com/slavek-is-hyperreal/KOVAL), a build server whose main panel is an OxiUI application; screens: a list of builds, a matrix of CPU targets x operations with PASS/FAIL cells, a benchmark comparison) today fake tables with strings or flex rows, so columns do not line up, cells cannot be styled one by one and a screen reader sees no table.
 - Scope: a `<table>` element with header row and data rows; columns line up across rows (width from content, fixed or a share of the table); per-cell alignment (numbers to the right), per-cell class so an App Server can colour a cell (PASS/FAIL, better/worse); rows fed live from App Server state through `POST /sessions/{id}/patch` without a page reload (the binding format is decided in the stage spec, within the existing patch limits: 100 keys, 64 KiB string, 1000-item list); a long table scrolls inside a box ([U.Scroll](#s-u-scroll)); a row can carry an `event-htmx` action (open the detail of a build). Same result in cell mode, GUI mode, SSH, local mode and archaic levels (plain text columns as the fallback); table semantics in the accessibility tree (ARIA `table`/`row`/`cell`, header cells as column headers).
 - Gate: golden renders in every mode, live-update trace (rows replaced, appended, removed), THTML reference section, a demo page; BAD ACTOR on huge or malformed tables (10^6 cells, wide Unicode, nested tables, a cell class or action injected through patched data) and layout cost.
-- Depends: none. Status: done on dev 2026-12-18 (b5b5298a; BAD ACTOR round 1: [report](../stages/U.Table/bad-actor.md)); the committed local-mode wasm bundle still has to be rebuilt.
+- Depends: none. Status: done on dev 2026-12-18 (b5b5298a; BAD ACTOR round 1: [report](../stages/U.Table/bad-actor.md)); the committed browser bundles are rebuilt with U.Chart (branch `uichart`).
 
 <a id="s-u-chart"></a>
 #### U.Chart Native `<chart>` element (owner 2026-12-18)
 - Why: the same dashboards need simple charts drawn by the UI, not hand-made sparkline strings or a page script on `<canvas>`.
 - Scope: `<chart>` with a small fixed set of types: bar (grouped bars, e.g. engine A vs engine B per benchmark, with a reference line such as 1.0), line (a time series, e.g. build times), sparkline (one row of text in cell mode); data and labels fed from App Server state like [U.Table](#s-u-table); axes with labels and a legend; cell mode draws with block or braille characters, GUI mode with display-list paths; a text fallback (the numbers) on archaic levels and in the accessibility tree.
 - Gate: golden renders in every mode, live-update trace, reference section, demo page; BAD ACTOR on NaN/infinite/huge values, 10^5 points, empty series, label injection, render cost.
-- Depends: [U.Table](#s-u-table) (shared data-binding format). Status: todo.
+- Depends: [U.Table](#s-u-table) (shared data-binding format). Status: in review on branch `uichart` ([spec](../stages/U.Chart/spec.md)).
 
 <a id="s-u-patchops"></a>
 #### U.PatchOps List operations in state patches (owner 2026-12-19)

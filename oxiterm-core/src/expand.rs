@@ -55,6 +55,9 @@ fn validate_template_node(doc: &THTMLDocument, node_id: NodeId) -> Result<()> {
     if node.attrs.rows.is_some() {
         bail!("a <table rows> cannot be repeated by a <for> template");
     }
+    if node.attrs.chart.as_ref().is_some_and(|c| c.series_key.is_some() || c.label_key.is_some()) {
+        bail!("a <chart series> cannot be repeated by a <for> template");
+    }
     if node.attrs.src.as_deref() == Some(oxiterm_proto::dom::CANVAS_SRC) {
         bail!("a <canvas> cannot be repeated by a <for> template (one canvas per page)");
     }
@@ -70,15 +73,19 @@ fn clone_node_replacing_item(
     src_id: NodeId,
     item_val: &str,
 ) -> Result<NodeId> {
-    let (tag, attrs, text, child_ids) = {
+    let (tag, attrs, text, child_ids, style, hover_style) = {
         let src = doc.arena.get(src_id).unwrap();
-        (src.tag, src.attrs.clone(), src.text.clone(), src.children.clone())
+        (src.tag, src.attrs.clone(), src.text.clone(), src.children.clone(), src.style.clone(), src.hover_style.clone())
     };
 
     let new_text = text.map(|t| t.replace("{item}", item_val));
     let mut cloned = Node::new(tag);
     cloned.attrs = attrs;
     cloned.text = new_text;
+    // The template was styled by the page cascade when it was parsed; a clone without its style
+    // lost every class/tag rule and the default box of a `<chart>` (BA-UC-05).
+    cloned.style = style;
+    cloned.hover_style = hover_style;
 
     let new_id = doc.arena.alloc(cloned);
     let mut new_children = Vec::with_capacity(child_ids.len());
@@ -143,10 +150,29 @@ fn cell_text(v: &serde_json::Value) -> String {
     }
 }
 
+/// A number of a JSON value: a number, or a string that holds one; anything else is "missing".
+fn json_num(v: &serde_json::Value) -> f64 {
+    match v {
+        serde_json::Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
+        serde_json::Value::String(s) => s.trim().parse().unwrap_or(f64::NAN),
+        _ => f64::NAN,
+    }
+}
+
+/// The text of a cell object: `"t"`, or a sparkline (`"spark": [numbers]`, `"w"` columns, default 20, 4..=40).
+fn cell_object_text(o: &serde_json::Map<String, serde_json::Value>) -> String {
+    if let Some(a) = o.get("spark").and_then(|s| s.as_array()) {
+        let w = o.get("w").and_then(|w| w.as_u64()).unwrap_or(20).clamp(4, 40) as usize;
+        let vals: Vec<oxiterm_proto::dom::ChartNum> = a.iter().take(oxiterm_renderer::chart::MAX_POINTS).map(|v| oxiterm_proto::dom::ChartNum::new(json_num(v))).collect();
+        return oxiterm_renderer::chart::spark_text(&vals, w);
+    }
+    o.get("t").map(cell_text).unwrap_or_default()
+}
+
 fn cell_from_json(v: &serde_json::Value) -> CellSpec {
     match v {
         serde_json::Value::Object(o) => CellSpec {
-            text: o.get("t").map(cell_text).unwrap_or_default(),
+            text: cell_object_text(o),
             class: o.get("c").and_then(|c| c.as_str()).unwrap_or("").to_string(),
             align: o.get("a").and_then(|a| a.as_str()).and_then(CellAlign::parse),
         },
@@ -175,6 +201,67 @@ pub fn parse_row_item(item: &str) -> RowSpec {
         return RowSpec { cells: vec![CellSpec { text: item.to_string(), ..Default::default() }], ..Default::default() };
     }
     RowSpec { cells: item.split('\t').take(table::MAX_COLS).map(|c| CellSpec { text: c.to_string(), ..Default::default() }).collect(), ..Default::default() }
+}
+
+// ---------------------------------------------------------------------------------------------
+// U.Chart: data-bound charts (docs/stages/U.Chart/spec.md, section 4)
+// ---------------------------------------------------------------------------------------------
+
+/// Whether a list item is one point of a series (a bare number or a gap).
+fn is_point_item(item: &str) -> bool {
+    let t = item.trim();
+    t.parse::<f64>().is_ok() || matches!(t.to_ascii_lowercase().as_str(), "-" | "n/a" | "null")
+}
+
+fn raw_series_from_item(item: &str) -> oxiterm_renderer::chart::RawSeries {
+    use oxiterm_renderer::chart::{parse_number_list, RawSeries};
+    let t = item.trim_start();
+    if t.starts_with('{') || t.starts_with('[') {
+        return match serde_json::from_str::<serde_json::Value>(t) {
+            Ok(serde_json::Value::Array(a)) => RawSeries { values: a.iter().take(oxiterm_renderer::chart::MAX_POINTS * 4).map(json_num).collect(), ..Default::default() },
+            Ok(serde_json::Value::Object(o)) => RawSeries {
+                name: o.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string(),
+                values: o.get("values").and_then(|v| v.as_array()).map(|a| a.iter().take(oxiterm_renderer::chart::MAX_POINTS * 4).map(json_num).collect()).unwrap_or_default(),
+                labels: o.get("labels").and_then(|v| v.as_array()).map(|a| a.iter().take(oxiterm_renderer::chart::MAX_POINTS).map(cell_text).collect()).unwrap_or_default(),
+            },
+            // bad JSON: an empty series that says so (shown, never silently dropped)
+            _ => RawSeries { name: "(bad item)".into(), ..Default::default() },
+        };
+    }
+    RawSeries { values: parse_number_list(item), ..Default::default() }
+}
+
+/// The data of a bound chart from its list items (spec section 4): either every item is one point of
+/// a single series, or every item is a series (a JSON array of numbers, `{"name","values","labels"}`,
+/// or numbers separated by commas, semicolons or spaces). `label_items` come from `label-key`.
+pub fn chart_data_from_items(spec: &oxiterm_proto::dom::ChartSpec, items: &[String], label_items: &[String]) -> oxiterm_proto::dom::ChartData {
+    use oxiterm_renderer::chart::{assemble, RawSeries, MAX_SERIES};
+    let mut omitted = 0usize;
+    let raw: Vec<RawSeries> = if !items.is_empty() && items.iter().all(|i| is_point_item(i)) {
+        vec![RawSeries { values: items.iter().map(|i| i.trim().parse::<f64>().unwrap_or(f64::NAN)).collect(), ..Default::default() }]
+    } else {
+        omitted = items.len().saturating_sub(MAX_SERIES);
+        items.iter().take(MAX_SERIES).map(|i| raw_series_from_item(i)).collect()
+    };
+    let labels: Vec<String> = if !label_items.is_empty() { label_items.to_vec() } else { spec.labels.clone() };
+    let mut data = assemble(spec.kind, &spec.names, raw, labels);
+    data.omitted_series += omitted as u32;
+    data
+}
+
+/// Replaces the data of the bound chart `id` from its list items; returns whether anything changed.
+/// A chart owns no child nodes, so nothing is allocated or freed (spec section 4.4).
+pub fn expand_chart(doc: &mut THTMLDocument, id: NodeId, items: &[String], label_items: &[String]) -> bool {
+    let Some(spec) = doc.arena.get(id).and_then(|n| n.attrs.chart.as_deref()) else { return false };
+    let data = chart_data_from_items(spec, items, label_items);
+    if data == spec.data {
+        return false;
+    }
+    if let Some(spec) = doc.arena.get_mut(id).and_then(|n| n.attrs.chart.as_deref_mut()) {
+        spec.data = data;
+    }
+    doc.mark_dirty(id);
+    true
 }
 
 /// Cells of the rows among `rows` (ids that are not rows count 0).

@@ -384,6 +384,40 @@ fn parse_script_tag(attr_slice: &str, body: Option<&str>) -> Result<ScriptTag> {
 /// Parser for the THTML markup dialect.
 pub struct THTMLParser;
 
+/// Deepest element nesting the parser accepts. The parser, the table lowering, the cascade and the
+/// layout all recurse over the tree, so an unbounded depth can exhaust a thread stack. 128 is far
+/// above the pages in this repository (the deepest nests 8 levels) and still parses, lays out and
+/// renders in a debug build on a 2 MiB stack (a limit of 256 did not).
+pub const MAX_NESTING_DEPTH: u32 = 128;
+
+thread_local! {
+    static NESTING_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static NESTING_EXCEEDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Counts the open elements of the current parse; `enter` refuses level `MAX_NESTING_DEPTH + 1`.
+struct DepthGuard;
+
+impl DepthGuard {
+    fn enter() -> Option<Self> {
+        NESTING_DEPTH.with(|d| {
+            if d.get() >= MAX_NESTING_DEPTH {
+                NESTING_EXCEEDED.with(|f| f.set(true));
+                None
+            } else {
+                d.set(d.get() + 1);
+                Some(DepthGuard)
+            }
+        })
+    }
+}
+
+impl Drop for DepthGuard {
+    fn drop(&mut self) {
+        NESTING_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    }
+}
+
 type ParseResult<'a, T> = IResult<&'a str, T, VerboseError<&'a str>>;
 
 /// Marks an author-written `src="canvas:"` (any case) until validation refuses the page.
@@ -412,7 +446,12 @@ impl THTMLParser {
             doc.push_script(script);
         }
         
-        let (_, nodes) = Self::parse_nodes(&cleaned_html)
+        NESTING_EXCEEDED.with(|f| f.set(false));
+        let parsed = Self::parse_nodes(&cleaned_html);
+        if NESTING_EXCEEDED.with(|f| f.replace(false)) {
+            return Err(anyhow!("THTML Parse Error: elements are nested more than {MAX_NESTING_DEPTH} levels deep"));
+        }
+        let (_, nodes) = parsed
             .map_err(|e| anyhow!("THTML Parse Error at: {}", match e {
                 nom::Err::Error(ve) | nom::Err::Failure(ve) => {
                     let mut err_msg = String::new();
@@ -439,6 +478,7 @@ impl THTMLParser {
         doc.arena.set_styles(crate::arena::ArenaStyles { sheet: stylesheet, mode });
         
         Self::default_canvas_boxes(&mut doc);
+        Self::default_chart_boxes(&mut doc);
         Self::validate_media_nodes(&doc)?;
 
         Ok(doc)
@@ -474,6 +514,24 @@ impl THTMLParser {
             }
             if node.style.height.is_none_or(|h| h <= 0.0) {
                 node.style.height = Some(rows as f32);
+            }
+        }
+    }
+
+    /// A `<chart>` without a TCSS size gets the default box of its kind (spec section 3.3): bars and
+    /// lines `DEFAULT_ROWS` rows, a sparkline one row and as many columns as it has static points.
+    /// The width of a bar or line chart is left to the layout (it fills a column container).
+    fn default_chart_boxes(doc: &mut THTMLDocument) {
+        for (_id, node) in doc.arena.iter_mut() {
+            let Some(spec) = node.attrs.chart.as_deref() else { continue };
+            let (w, h) = crate::chart::default_size(spec);
+            if spec.kind == oxiterm_proto::dom::ChartKind::Spark || node.style.height.is_none_or(|v| v <= 0.0) {
+                node.style.height = Some(if spec.kind == oxiterm_proto::dom::ChartKind::Spark { 1.0 } else { h });
+            }
+            if node.style.width.is_none_or(|v| v <= 0.0) {
+                if let Some(w) = w {
+                    node.style.width = Some(w);
+                }
             }
         }
     }
@@ -602,20 +660,42 @@ impl THTMLParser {
     }
 
     fn parse_element(input: &str) -> ParseResult<'_, ParsedNode> {
+        let Some(_depth) = DepthGuard::enter() else {
+            // Markup nested deeper than `MAX_NESTING_DEPTH` is refused as a whole page. The flag is
+            // checked after the parse, because a failing child is otherwise read as text by its parent.
+            return Err(nom::Err::Failure(VerboseError {
+                errors: vec![(input, VerboseErrorKind::Context("elements nested too deeply"))],
+            }));
+        };
+        Self::parse_element_at_depth(input)
+    }
+
+    fn parse_element_at_depth(input: &str) -> ParseResult<'_, ParsedNode> {
         let (input, _) = multispace0(input)?;
         let (input, _) = context("Opening bracket", nom_char('<'))(input)?;
         // `<canvas>` (host:canvas@1) is an `<img>` whose source is the reserved `canvas:` scheme: it
         // lays out and falls back like an image, and the renderer draws the session's canvas in it.
         let is_canvas = input.starts_with("canvas") && !input[6..].starts_with(|c: char| c.is_alphanumeric() || c == '-');
-        let table_tag = if is_canvas { None } else { parse_table_tag(input) };
+        let is_chart = !is_canvas && input.starts_with("chart") && !input["chart".len()..].starts_with(|c: char| c.is_alphanumeric() || c == '-' || c == '_');
+        let table_tag = if is_canvas || is_chart { None } else { parse_table_tag(input) };
         let (input, tag_name) = if is_canvas {
             (&input[6..], NodeTag::Img)
+        } else if is_chart {
+            (&input["chart".len()..], NodeTag::Box)
         } else if let Some((_, _, rest)) = table_tag {
             (rest, NodeTag::Box)
         } else {
             context("Tag name", parse_tag_name)(input)?
         };
+        let attrs_start = input;
         let (input, mut attrs) = context("Attributes", parse_attributes)(input)?;
+        let mut chart_error = None;
+        if is_chart {
+            match chart_from_attributes(&attrs_start[..attrs_start.len() - input.len()], attrs.input_type.as_deref()) {
+                Ok(spec) => attrs.chart = Some(Box::new(spec)),
+                Err(e) => chart_error = Some(e),
+            }
+        }
         if let Some((role, _, _)) = table_tag {
             attrs.table_role = role;
         }
@@ -646,6 +726,7 @@ impl THTMLParser {
                 children: Vec::new(),
                 text: None,
                 unsupported: table_tag.and_then(|(r, n, _)| if r.is_none() { Some(n) } else { None }),
+                error: chart_error,
             }));
         }
 
@@ -654,7 +735,7 @@ impl THTMLParser {
         let mut current_input = input;
 
         loop {
-            let close_tag_name = if is_canvas { "canvas" } else if let Some((_, n, _)) = table_tag { n } else { tag_name_to_str(tag_name) };
+            let close_tag_name = if is_canvas { "canvas" } else if is_chart { "chart" } else if let Some((_, n, _)) = table_tag { n } else { tag_name_to_str(tag_name) };
             if let Ok((rem, text)) = take_until::<&str, &str, VerboseError<&str>>("<")(current_input) {
                 if !text.is_empty() {
                     text_content.push_str(text);
@@ -688,12 +769,14 @@ impl THTMLParser {
             Some(text_content.trim().to_string())
         };
 
+        let error = chart_error.or_else(|| (is_chart && (!children.is_empty() || text.is_some())).then(|| "<chart> has no content (the data is in its attributes: values, series)".to_string()));
         Ok((current_input, ParsedNode {
             tag: tag_name,
             attrs,
             children,
             text,
             unsupported: table_tag.and_then(|(r, n, _)| if r.is_none() { Some(n) } else { None }),
+            error,
         }))
     }
 }
@@ -705,6 +788,20 @@ struct ParsedNode {
     text: Option<String>,
     /// A table tag this parser knows but does not support (`<thead>`, `<caption>`, ...): refused by the lowering.
     unsupported: Option<&'static str>,
+    /// An error found while reading the element (a bad `<chart>` attribute): the page is refused with it.
+    /// It is kept here because a failing child element would otherwise be read as text by its parent.
+    error: Option<String>,
+}
+
+/// Reads the raw attributes of a `<chart>` (the text `parse_attributes` consumed) into its model.
+fn chart_from_attributes(consumed: &str, kind: Option<&str>) -> std::result::Result<oxiterm_proto::dom::ChartSpec, String> {
+    let mut kv = Vec::new();
+    let mut rest = consumed;
+    while let Ok((r, (k, v))) = parse_attr_kv(rest) {
+        kv.push((k, v));
+        rest = r;
+    }
+    crate::chart::spec_from_attrs(&kv, kind)
 }
 
 /// Table tags and the role they lower to. Matched on a whole word: `<thead>` is not `<th>`.
@@ -734,6 +831,9 @@ fn parse_table_tag(input: &str) -> Option<(Option<TableRole>, &'static str, &str
 /// structure and the limits, wraps cell text in a `Text` child, splits the head rows from the body.
 fn lower_tables(nodes: &mut [ParsedNode], inside_table: bool) -> Result<()> {
     for n in nodes.iter_mut() {
+        if let Some(e) = &n.error {
+            return Err(anyhow!("THTML Validation Error: {e}"));
+        }
         if let Some(name) = n.unsupported {
             return Err(anyhow!("THTML Validation Error: <{name}> is not supported; a table is <table> of <tr> of <th>/<td> (leading <th> rows are the head)"));
         }
@@ -799,13 +899,13 @@ fn lower_table(t: &mut ParsedNode) -> Result<()> {
                     c.attrs.alt = Some(sanitize_cell(&text, crate::table::MAX_MAX_COL).0);
                 }
                 let text = short;
-                c.children.insert(0, ParsedNode { tag: NodeTag::Text, attrs: NodeAttributes::default(), children: Vec::new(), text: Some(text), unsupported: None });
+                c.children.insert(0, ParsedNode { tag: NodeTag::Text, attrs: NodeAttributes::default(), children: Vec::new(), text: Some(text), unsupported: None, error: None });
             }
         }
     }
     let head = rows.iter().take_while(|r| !r.children.is_empty() && r.children.iter().all(|c| c.attrs.table_role == Some(TableRole::HeaderCell))).count();
     let body_rows = rows.split_off(head);
-    let body = ParsedNode { tag: NodeTag::Box, attrs: crate::table::role_attrs(TableRole::Body), children: body_rows, text: None, unsupported: None };
+    let body = ParsedNode { tag: NodeTag::Box, attrs: crate::table::role_attrs(TableRole::Body), children: body_rows, text: None, unsupported: None, error: None };
     rows.push(body);
     t.children = rows;
     Ok(())
