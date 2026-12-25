@@ -3163,10 +3163,8 @@ pub mod web_impl {
             let response = String::from_utf8_lossy(&buf[..n]);
             assert!(response.contains("101 Switching Protocols"));
 
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-
-            let sessions = reg.sessions.read();
-            assert!(!sessions.is_empty());
+            // This client says nothing after the upgrade: it gets its session after the wait.
+            assert!(wait_until(std::time::Duration::from_secs(20), || !reg.sessions.read().is_empty()).await);
 
             let _ = std::fs::remove_file(index_path);
             let _ = std::fs::remove_dir_all(base_dir);
