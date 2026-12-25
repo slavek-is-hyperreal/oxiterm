@@ -99,6 +99,33 @@ pub fn decode_navigate(bytes: &[u8]) -> Option<String> {
     String::from_utf8(bytes[1..].to_vec()).ok()
 }
 
+/// First message of a web client that resumes the session of its tab: `[0x13, token]`.
+pub const TAG_RESUME: u8 = 0x13;
+
+/// Longest session token [`decode_resume`] accepts.
+pub const MAX_TOKEN_BYTES: usize = 128;
+
+/// The token of a `[0x13, token]` message: 1 to [`MAX_TOKEN_BYTES`] visible ASCII characters.
+pub fn decode_resume(bytes: &[u8]) -> Option<&str> {
+    let (&tag, token) = bytes.split_first()?;
+    if tag != TAG_RESUME || token.is_empty() || token.len() > MAX_TOKEN_BYTES || !token.iter().all(u8::is_ascii_graphic) {
+        return None;
+    }
+    std::str::from_utf8(token).ok()
+}
+
+/// The number a page was opened with (`?act=123456`): `[0x14, six ASCII digits]`.
+pub const TAG_OPENED: u8 = 0x14;
+
+/// The number of a `[0x14, digits]` message, exactly six ASCII digits.
+pub fn decode_opened(bytes: &[u8]) -> Option<&str> {
+    let (&tag, act) = bytes.split_first()?;
+    if tag != TAG_OPENED || act.len() != 6 || !act.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(act).ok()
+}
+
 /// `[0x04, utf8...]`: committed text from the IME bridge or paste (F-05).
 ///
 /// Returns `(text, truncated)`. If the UTF-8 payload exceeds [`MAX_TEXT_COMMIT_BYTES`], it is
@@ -141,6 +168,20 @@ pub fn decode_pointer(bytes: &[u8]) -> Option<PointerInput> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_and_opened_are_strict() {
+        assert_eq!(decode_resume(b"\x13abc123"), Some("abc123"));
+        for bad in [&b""[..], b"\x13", b"\x14abc", b"\x13a b", b"\x13a\n", b"\x13\xff"] {
+            assert_eq!(decode_resume(bad), None, "{bad:?}");
+        }
+        assert!(decode_resume(&[&[TAG_RESUME][..], &[b'a'; MAX_TOKEN_BYTES]].concat()).is_some());
+        assert!(decode_resume(&[&[TAG_RESUME][..], &[b'a'; MAX_TOKEN_BYTES + 1]].concat()).is_none());
+        assert_eq!(decode_opened(b"\x14012345"), Some("012345"));
+        for bad in [&b""[..], b"\x14", b"\x1412345", b"\x141234567", b"\x1412345a", b"\x14+12345", b"\x13123456"] {
+            assert_eq!(decode_opened(bad), None, "{bad:?}");
+        }
+    }
 
     #[test]
     fn key_decodes_and_rejects_bad_scalars() {

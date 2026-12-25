@@ -143,20 +143,26 @@ pub mod web_impl {
         format!(
             "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' {}; style-src 'self' https://fonts.googleapis.com {}; \
              font-src 'self' https://fonts.gstatic.com; img-src 'self' blob: data:; media-src 'self' blob:; connect-src {connect}; \
-             object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+             object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             hashes("script"),
             hashes("style")
         )
     }
 
-    /// Security headers of the static routes: `nosniff`, no referrer, no framing by other sites;
-    /// the HTML page also gets the CSP (the vendored script gets a locked-down one).
+    /// Security headers of the static routes: `nosniff`, no referrer, no framing; the HTML page also
+    /// gets the CSP (the vendored script gets a locked-down one), a browsing context group of its
+    /// own (no handle between it and a page that opened it) and is never stored.
     pub fn apply_security_headers(headers: &mut hyper::HeaderMap, path: &str, body: &[u8]) {
         use hyper::header::HeaderValue;
         headers.insert("X-Content-Type-Options", HeaderValue::from_static("nosniff"));
         headers.insert("Referrer-Policy", HeaderValue::from_static("no-referrer"));
-        headers.insert("X-Frame-Options", HeaderValue::from_static("SAMEORIGIN"));
-        let csp = if path == "/" || path == "/index.html" {
+        let page = path == "/" || path == "/index.html";
+        headers.insert("X-Frame-Options", HeaderValue::from_static(if page { "DENY" } else { "SAMEORIGIN" }));
+        if page {
+            headers.insert("Cross-Origin-Opener-Policy", HeaderValue::from_static("same-origin"));
+            headers.insert("Cache-Control", HeaderValue::from_static("no-store"));
+        }
+        let csp = if page {
             Some(content_security_policy(&String::from_utf8_lossy(body)))
         } else if path.starts_with("/oxiui/vendor/") {
             Some("default-src 'none'; frame-ancestors 'self'".to_string())
@@ -1537,7 +1543,7 @@ pub mod web_impl {
 
             let query = req.uri().query().unwrap_or_default();
             let mut page_param = None;
-            let mut session_param = None;
+            // `session` is not a parameter: a session is resumed by the first message only.
             for pair in query.split('&') {
                 let mut parts = pair.splitn(2, '=');
                 if let (Some(k), Some(v)) = (parts.next(), parts.next()) {
@@ -1548,8 +1554,6 @@ pub mod web_impl {
                             Some(p) => page_param = Some(p),
                             None => warn!("page parameter refused (bad escape or not a plain relative page path): {:?}", v),
                         }
-                    } else if k == "session" {
-                        session_param = Some(v.to_string());
                     }
                 }
             }
@@ -1573,7 +1577,7 @@ pub mod web_impl {
                             tokio_tungstenite::tungstenite::protocol::Role::Server,
                             Some(ws_config),
                         ).await;
-                        if let Err(e) = handle_websocket(ws_stream, registry_ws, initial_doc_ws, source_path_ws, page_param, session_param, identity).await {
+                        if let Err(e) = handle_websocket(ws_stream, registry_ws, initial_doc_ws, source_path_ws, page_param, identity).await {
                             warn!("WebSocket session error: {:?}", e);
                         }
                     }
@@ -1681,13 +1685,33 @@ pub mod web_impl {
         Ok(res)
     }
 
+    /// How long a new connection may stay silent before it gets a session anyway. Clients send
+    /// their first message right after the upgrade; this only bounds the wait for one that does not.
+    const FIRST_MESSAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 3 } else { 10 });
+
+    /// The first binary message of a connection. `Ok(None)` = the client is silent, `Err(())` = the
+    /// connection ended before it said anything.
+    async fn first_message<S, E>(ws_read: &mut S) -> Result<Option<Vec<u8>>, ()>
+    where
+        S: futures::Stream<Item = Result<Message, E>> + Unpin,
+    {
+        let deadline = tokio::time::Instant::now() + FIRST_MESSAGE_WAIT;
+        loop {
+            match tokio::time::timeout_at(deadline, ws_read.next()).await {
+                Err(_) => return Ok(None),
+                Ok(None | Some(Err(_) | Ok(Message::Close(_)))) => return Err(()),
+                Ok(Some(Ok(Message::Binary(bytes)))) => return Ok(Some(bytes)),
+                Ok(Some(Ok(_))) => {}
+            }
+        }
+    }
+
     async fn handle_websocket(
         ws_stream: tokio_tungstenite::WebSocketStream<hyper_util::rt::TokioIo<hyper::upgrade::Upgraded>>,
         registry: Arc<SessionRegistry>,
         initial_doc: Option<oxiterm_renderer::THTMLDocument>,
         source_path: Option<std::path::PathBuf>,
         page_param: Option<String>,
-        session_param: Option<String>,
         identity: Option<crate::identity::UserIdentity>,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let app_base_dir = source_path.clone()
@@ -1695,38 +1719,35 @@ pub mod web_impl {
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
 
         let user_identity = identity.unwrap_or_else(crate::identity::UserIdentity::guest);
-        let client_session = if let Some(ref tok) = session_param {
+        let (ws_write, mut ws_read) = ws_stream.split();
+        // The first message decides: a token resumes the session of the same tab, anything else is
+        // the first message of a new session and is handled below.
+        let Ok(mut pending) = first_message(&mut ws_read).await else {
+            return Ok(());
+        };
+        let mut resumed = None;
+        if pending.as_ref().is_some_and(|m| m.first() == Some(&oxiterm_proto::input::wire::TAG_RESUME)) {
             // Only the identity that opened a web session may take it over; any other token
             // holder gets a fresh session. The token itself is never logged.
-            if let Some(s) = registry.reattach(tok, &user_identity) {
-                info!("Reattaching to existing session {}", s.id);
-                s.reopen();
-                s.active_connections.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                s
-            } else {
-                let s = match registry.create_session() {
-                    Some(s) => s,
-                    None => {
-                        warn!("Rejecting WS connection: session registry full");
-                        return Ok(());
-                    }
-                };
-                *s.app_base_dir.write() = Some(app_base_dir.clone());
-                s.active_connections.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                s
-            }
+            resumed = pending
+                .take()
+                .and_then(|m| oxiterm_proto::input::wire::decode_resume(&m).and_then(|tok| registry.reattach(tok, &user_identity)));
+        }
+        // The number of the page's address (`0x14`) belongs to the start of a session, once.
+        let mut opened_allowed = resumed.is_none();
+        let client_session = if let Some(s) = resumed {
+            info!("Reattaching to existing session {}", s.id);
+            s.reopen();
+            s
         } else {
-            let s = match registry.create_session() {
-                Some(s) => s,
-                None => {
-                    warn!("Rejecting WS connection: session registry full");
-                    return Ok(());
-                }
+            let Some(s) = registry.create_session() else {
+                warn!("Rejecting WS connection: session registry full");
+                return Ok(());
             };
             *s.app_base_dir.write() = Some(app_base_dir.clone());
-            s.active_connections.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             s
         };
+        client_session.active_connections.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 
         client_session.is_web_client.store(true, std::sync::atomic::Ordering::SeqCst);
         client_session.stream_video_pipe.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1751,7 +1772,6 @@ pub mod web_impl {
 
         let new_epoch = client_session.connection_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
 
-        let (ws_write, mut ws_read) = ws_stream.split();
         let (frame_tx, frame_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(32);
         let stream_outbox = Arc::new(crate::stream_hub::StreamOutbox::new());
 
@@ -1811,7 +1831,14 @@ pub mod web_impl {
 
         // Initial handshake loop to retrieve the first resize frame
         let mut dims = *client_session.dims.read();
-        while let Some(msg_res) = ws_read.next().await {
+        loop {
+            let msg_res = match pending.take() {
+                Some(first) => Ok(Message::Binary(first)),
+                None => match ws_read.next().await {
+                    Some(m) => m,
+                    None => break,
+                },
+            };
             let msg = match msg_res {
                 Ok(m) => m,
                 Err(e) => {
@@ -2104,6 +2131,12 @@ pub mod web_impl {
                                     let _ = client_session.event_tx.try_send(InputEvent::NavigateToAppPath(page));
                                 }
                             }
+                        }
+                    }
+                    oxiterm_proto::input::wire::TAG_OPENED => {
+                        if let Some(act) = oxiterm_proto::input::wire::decode_opened(&bytes).filter(|_| opened_allowed) {
+                            opened_allowed = false;
+                            let _ = client_session.event_tx.try_send(InputEvent::Opened(act.to_string()));
                         }
                     }
                     oxiterm_proto::stream::OP_STREAM_CAPS => {
