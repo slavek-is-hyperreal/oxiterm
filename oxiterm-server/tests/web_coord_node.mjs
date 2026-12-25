@@ -22,9 +22,10 @@ const el = () => new Proxy(function () {}, {
 });
 const doc = { getElementById: () => el(), createElement: () => el(), body: el(), documentElement: el(),
   addEventListener() {}, removeEventListener() {}, activeElement: null, title: '' };
-const win = { innerWidth: 400, innerHeight: 800, devicePixelRatio: 1, location: { search: '' }, addEventListener() {},
+const win = { innerWidth: 400, innerHeight: 800, devicePixelRatio: 1, location: { search: '', pathname: '/', hash: '' }, addEventListener() {},
   scrollTo() {}, history: { replaceState() {} }, visualViewport: null };
 globalThis.WebSocket = { OPEN: 1 };
+globalThis.sessionStorage = { getItem() { return null; }, setItem() {}, removeItem() {} };
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const names = ['document', 'window', 'matchMedia', 'ResizeObserver', 'localStorage', 'fetch'];
 const fn = new AsyncFunction(...names, code.replace(/\bwindow\.__OXITERM_WEB_TEST_RESULT__/g, 'window.__R'));
