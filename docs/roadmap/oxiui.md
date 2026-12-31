@@ -164,6 +164,7 @@ Renamed ids (old -> new): oxi-ui-plan-history.md "Phase 5 stages 5.2-5.7" keep t
 | U.Table | done on dev (local-mode wasm bundle rebuild pending) | 2026-12-18, b5b5298a | Native `<table>` element ([spec](../stages/U.Table/spec.md)) |
 | U.Chart | done on dev | 2026-12-21, 0db46123 | Native `<chart>` element |
 | U.PatchOps | todo | — | List operations in state patches (append, trim) |
+| U.Panel | todo | — | Dashboard polish requested by the KOVAL panel |
 | U.Mode | todo | — | GUI as the browser default |
 | U.Text | in-progress (sub-cell scroll, mono wrap measure, focus-ring row and styled font files merged; shaper and renderers do not use the styled faces yet) | 2026-12-13, 6bce1f9 | Proportional text follow-ups |
 | U.Scroll | done | 2026-12-01, d82883a | Box scrolling and bottom anchor |
@@ -410,6 +411,13 @@ Done stages are in section 3 (same convention: id in the first cell, `date, hash
 - Scope: patch operations on a `List` key without re-sending it: append items, prepend, keep only the last (or first) N items, optionally replace or remove one item by a row id for tables; same limits as today (100 keys, 64 KiB per string, 1000 items after the operation); expansion work proportional to the change (only new rows built, U.Table row reuse kept); documented in docs/app-server-guide.md; works for `<for each>`, `<table rows>` and `<chart>` data.
 - Gate: live-update traces (append/trim/replace), cost measurement against full-list patches, BAD ACTOR on operation floods, huge appends, ids that do not exist, interleaving with full replacements.
 - Depends: none ([U.Table](#s-u-table) and [U.Chart](#s-u-chart) benefit). Status: todo.
+
+<a id="s-u-panel"></a>
+#### U.Panel Dashboard polish requested by the KOVAL panel (requests 2026-12-22 and 2026-12-31)
+- Why: the [KOVAL](https://github.com/slavek-is-hyperreal/KOVAL) panel is a one-page OxiUI application for the browser (GUI mode), a window, a phone and SSH; building its screens showed these gaps. None blocks KOVAL or the next release.
+- Scope: (1) web client without the "OxiTerm Console" frame: a server option or page setting for a full-window page, the tab title taken from the page; (2) focus after a page loads: an `autofocus` attribute, otherwise the first focusable element instead of a stale node number, and a `:focus` style instead of the `>` `<` markers where the author sets one; (3) `<input>` in GUI mode: visible placeholder, the page font, no underline; (4) PgUp/PgDn/Home/End over SSH (`ESC [ n ~` sequences); (5) a width condition in `@media` so a phone does not need a separate `_mobile.thtml`; (6) `wrap: word` inside a `<td>` with the row growing to fit; (7) `flex-wrap` for a row of boxes; (8) the `~` truncation mark also when a column was narrowed to the view, not only at `max-col`; (9) a patch with more than 100 keys answered with an error to the sender instead of being dropped silently.
+- Gate: goldens in cell, GUI, SSH and phone width; a trace of focus after load and after navigation; BAD ACTOR on `@media` width values, focus with hidden or removed elements, the new error path of the patch endpoint.
+- Depends: [U.Table](#s-u-table) for (6) and (8); (5) relates to [U.Mode](#s-u-mode). Status: todo.
 
 <a id="s-u-apps"></a>
 #### U.Apps App Server and apps

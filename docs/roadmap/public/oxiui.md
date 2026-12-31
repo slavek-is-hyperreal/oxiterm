@@ -45,7 +45,7 @@ Stages: Terminal baseline, OxiDESK window features, App Server, U.Archaic, U.Ter
 
 ### Browser and local mode
 Running the page engine in the browser, and making the browser painter better.
-Stages: 7.1, 7.6, Showcase, Sites deploy, U.WebGPU, U.Hover, U.Media, U.Stream, U.Mode, U.Polyglot, U.Text, U.Mix, U.Rive, U.S1, U.Scroll, U.Table, U.Chart, U.PatchOps, U.ChatDemo
+Stages: 7.1, 7.6, Showcase, Sites deploy, U.WebGPU, U.Hover, U.Media, U.Stream, U.Mode, U.Polyglot, U.Text, U.Mix, U.Rive, U.S1, U.Scroll, U.Table, U.Chart, U.PatchOps, U.Panel, U.ChatDemo
 
 ### Graphics card and native window
 Drawing with the graphics card and opening a native desktop window.
@@ -112,6 +112,7 @@ Stages: U.CI, U.Sites, U.Blog, U.Host, U.Bench, U.Ver, U.Docs, U.Hygiene
 | U.Table | Tables | Done (development branch): a real table element whose columns line up, whose cells can be coloured one by one (for example pass/fail) and whose rows an app updates live; screen readers see a table. |
 | U.Chart | Charts | Done (development branch): simple bar, line and sparkline charts drawn by OxiUI itself from app data, as characters in a terminal and as shapes in the GUI, with the numbers as a text fallback. |
 | U.PatchOps | Faster live lists | Planned: an app can add lines to a list (a live log, a growing table, a chart series) or keep only the last ones, without sending the whole list again. |
+| U.Panel | Dashboard polish | Planned: a full-window web page without the console frame, focus on the right element after a page loads, better text fields in the GUI, Page Up/Down over SSH, layouts that adapt to a phone, wrapping table cells and rows of buttons. |
 | U.ChatDemo | AI chat demo | A chat with Gemini using your own API key: the key stays in your browser and the browser talks to Google directly. |
 | U.Quirks | Settle odd behaviours | Decide, one by one, about small behaviours that tests currently pin down, instead of changing them silently. |
 | U.Cpu | Remaining processor savings | A few more speed-ups on the processor side, each only after it is measured. |
