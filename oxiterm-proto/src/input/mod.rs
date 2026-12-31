@@ -73,6 +73,11 @@ pub enum InputEvent {
     OpenUrl(String),
     /// Application token set or updated via APC escape sequence or App Server state patch.
     SetAppToken(String),
+    /// The page was opened with a number in its address (`?act=123456`, web clients only). The
+    /// loop hands it to the `ActionHandler` as the action `opened` with `act` in its state; it is
+    /// data: nothing in the session changes and no page is chosen by it.
+    #[serde(skip_deserializing)]
+    Opened(String),
     /// An `ActionHandler` answered an action dispatch (OxiUI Phase 4, step 3). The loop applies
     /// `open_url`, `set_app_token`, `navigate` and the state keys, then resyncs the app token.
     #[serde(skip_deserializing)]

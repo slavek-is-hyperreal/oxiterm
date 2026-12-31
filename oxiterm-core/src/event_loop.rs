@@ -1555,6 +1555,12 @@ impl EventLoop {
     }
 
     pub fn try_dispatch(&self, action: &str) {
+        self.dispatch_with(action, &[]);
+    }
+
+    /// [`Self::try_dispatch`] with keys that are in this one payload only, not in the session state
+    /// (they win over a bound key of the same name).
+    fn dispatch_with(&self, action: &str, extra: &[(&str, &str)]) {
         if let Some(ref handler) = self.action_handler {
             let state_guard = self.session.state.read();
             let mut state_snapshot = std::collections::HashMap::new();
@@ -1593,6 +1599,7 @@ impl EventLoop {
             }
             drop(state_guard);
             state_snapshot.retain(|k: &String, _| !secret.contains(k.as_str()));
+            state_snapshot.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
             let (username, auth_method) = {
                 let id = self.session.identity.read();
                 match id.as_ref() {
@@ -2751,6 +2758,7 @@ impl EventLoop {
             InputEvent::SetAppToken(token) => {
                 self.handle_set_app_token(token);
             }
+            InputEvent::Opened(act) => self.dispatch_with("opened", &[("act", &act)]),
             InputEvent::Reload => {
                 if self.reload_current_source() {
                     info!("Hot Reload successful for session {}", self.session.id);

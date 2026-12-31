@@ -306,6 +306,34 @@
     }
   }
 
+  // ── Parameters of the page's address: `session` is dropped, `act` is six digits exactly ──
+  {
+    const T = (q) => { const r = takeLinkParams(q); return JSON.stringify([r.act, r.params.toString(), r.changed]); };
+    const cases = [
+      ["", null, "", false],
+      ["?page=a.thtml&gui=1", null, "page=a.thtml&gui=1", false],
+      ["?session=abc&page=a.thtml", null, "page=a.thtml", true],
+      ["?session=abc&session=def", null, "", true],
+      ["?act=012345&page=a.thtml", "012345", "page=a.thtml", true],
+      ["?act=1234567", null, "", true],
+      ["?act=12345", null, "", true],
+      ["?act=12a456", null, "", true],
+      ["?act=%20123456", null, "", true],
+      ["?act=123456%0A", null, "", true],
+      ["?act=%D9%A1%D9%A2%D9%A3%D9%A4%D9%A5%D9%A6", null, "", true],
+      ["?act=123456&act=123456", null, "", true],
+      ["?act=123456&act=", null, "", true],
+      ["?ACT=123456", null, "ACT=123456", false],
+      // a number needs a session on the server, so local mode gives way to the thin GUI client
+      ["?local=1&act=123456", "123456", "gui=1", true],
+      ["?local=1&act=x", null, "local=1", true],
+    ];
+    for (const [q, act, rest, changed] of cases) {
+      const got = T(q), want = JSON.stringify([act, rest, changed]);
+      assert(got === want, `takeLinkParams(${q})`, `${got} != ${want}`);
+    }
+  }
+
   // Report: console, a page banner, and a global for any automated harness.
   const failed = results.filter((r) => !r.pass);
   window.__OXITERM_WEB_TEST_RESULT__ = { passed: results.length - failed.length, failed: failed.length, results };

@@ -386,13 +386,40 @@
 
     <!-- WASM Entry Module -->
     <script type="module">
+        // ── The page's address and this tab ────────────────────────────────────
+        // One tab = one session. The token lives in this tab and goes to the server in the first
+        // message of the WebSocket; an address never carries it, `?session=` is dropped unread.
+        // `?act=` (six digits, once) is data for the App Server: sent once, as the event `opened`.
+        function takeLinkParams(search) {
+            const params = new URLSearchParams(search);
+            const acts = params.getAll('act');
+            const act = acts.length === 1 && /^[0-9]{6}$/.test(acts[0]) ? acts[0] : null;
+            const changed = params.has('session') || params.has('act');
+            params.delete('session');
+            params.delete('act');
+            // The number belongs to a session on the server; local mode has none.
+            if (act && params.get('local') === '1') { params.delete('local'); params.set('gui', '1'); }
+            return { act, params, changed };
+        }
+        const link = takeLinkParams(window.location.search);
+        // The browser keeps the state of a history entry over a reload, a restart and "back"; an
+        // entry without our mark is a link or a typed address, and that starts a new session.
+        const TAB_ENTRY = { oxiTab: 1 };
+        const sameEntry = !link.act && !!window.history.state && window.history.state.oxiTab === 1;
+        if (!sameEntry) sessionStorage.removeItem('oxiterm_session_token');
+        {
+            const q = link.changed ? link.params.toString() : '';
+            window.history.replaceState(TAB_ENTRY, '', window.location.pathname
+                + (link.changed ? (q ? '?' + q : '') : window.location.search) + window.location.hash);
+        }
+
         // ── Bundle selection (OxiUI 7.1) ───────────────────────────────────────
         // Two bundles from one crate: oxiterm_web (thin + cell clients, no core) and
         // oxiterm_local (adds the core, text shaping and the fonts: 3+ MB). The big one is loaded
         // only for `?local=1`, and only when the server has local mode switched on: pages.json is
         // probed first, and a refusal (404 = off, 401/403 = not allowed) falls back to the thin
         // GUI client with the ordinary WebSocket session.
-        const pageParams = new URLSearchParams(window.location.search);
+        const pageParams = link.params;
         const wantLocal = pageParams.get('local') === '1';
         let localIdx = null;       // the parsed pages.json when local mode is available
         let localSession = '';     // the signed session token minted with it
@@ -427,6 +454,8 @@
 
         // ── Module state ───────────────────────────────────────────────────────
         let currentSocket = null;   // 2.5/R2: mutable ref; set by connect()
+        let tabToken = null;        // token of the session this tab holds
+        let tabClaim = null;        // promise: the stored token was checked (see claimStoredToken)
         let term = null;
         let charWidth = 0, charHeight = 0;
         // Actual on-screen cell size (CSS px) after device-pixel rounding — this is the
@@ -1582,6 +1611,33 @@
             } catch (e) { /* the media slot stays empty */ }
         }
 
+        // A duplicated tab starts with a copy of the storage and of the history entry. Before the
+        // first connection a tab asks whether another live tab holds the stored token; if so, it
+        // starts a session of its own instead of taking the other one over.
+        const CLAIM_WAIT_MS = 200;
+        async function claimStoredToken() {
+            if (typeof BroadcastChannel !== 'function') {
+                tabToken = sessionStorage.getItem('oxiterm_session_token');
+                return;
+            }
+            const tabs = new BroadcastChannel('oxiterm-tabs');
+            let onHeld = () => {};
+            tabs.onmessage = (e) => {
+                const m = e.data || {};
+                if (m.ask && m.ask === tabToken) tabs.postMessage({ held: m.ask });
+                else if (m.held) onHeld(m.held);
+            };
+            const stored = sessionStorage.getItem('oxiterm_session_token');
+            if (!stored) return;
+            const held = await new Promise((resolve) => {
+                onHeld = (t) => { if (t === stored) resolve(true); };
+                setTimeout(() => resolve(false), CLAIM_WAIT_MS);
+                tabs.postMessage({ ask: stored });
+            });
+            if (held) sessionStorage.removeItem('oxiterm_session_token');
+            else tabToken = stored;
+        }
+
         // ── connect() — sets up socket only; listeners are registered once in boot() ──
         async function connect() {
             // Init WASM exactly once
@@ -1600,14 +1656,7 @@
 
             if (localMode) { await startLocal(); return; }
 
-            // R6a: consume session token from URL, store in sessionStorage, scrub URL
-            const urlOnLoad = new URL(window.location);
-            if (urlOnLoad.searchParams.has('session')) {
-                const tok = urlOnLoad.searchParams.get('session');
-                sessionStorage.setItem('oxiterm_session_token', tok);
-                urlOnLoad.searchParams.delete('session');
-                window.history.replaceState({}, '', urlOnLoad);
-            }
+            await tabClaim;
 
             const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
             const urlParams = new URLSearchParams(window.location.search);
@@ -1616,14 +1665,9 @@
             if (rawPage !== null && pageParam !== rawPage && normalizePagePath(rawPage)) {
                 // a bookmarked / grown `x/../x/..` value: clean the address bar once
                 urlParams.set('page', pageParam);
-                window.history.replaceState({}, '', `${window.location.pathname}?${urlParams.toString()}`);
+                window.history.replaceState(TAB_ENTRY, '', `${window.location.pathname}?${urlParams.toString()}`);
             }
-            const sessionToken = sessionStorage.getItem('oxiterm_session_token');
-
-            let queryParts = [];
-            if (pageParam)     queryParts.push(`page=${encodeURIComponent(pageParam)}`);
-            if (sessionToken)  queryParts.push(`session=${encodeURIComponent(sessionToken)}`);
-            const wsUrl = `${wsProtocol}//${window.location.host}/ws${queryParts.length ? '?' + queryParts.join('&') : ''}`;
+            const wsUrl = `${wsProtocol}//${window.location.host}/ws${pageParam ? `?page=${encodeURIComponent(pageParam)}` : ''}`;
 
             const ws = new WebSocket(wsUrl);
             ws.binaryType = "arraybuffer";
@@ -1635,6 +1679,8 @@
             // are ignored.
             ws.onopen = () => {
                 currentSocket = ws;
+                // 0x13 resume: must be the very first message, the server picks the session by it.
+                if (tabToken) ws.send(new Uint8Array([0x13, ...new TextEncoder().encode(tabToken)]));
                 reconnectDelay = 500;
                 needsClear = true;
                 // Media belongs to the connection, not to the first frame: the server sends a frame's
@@ -1688,6 +1734,9 @@
                     buf.set(pageBytes, 1);
                     ws.send(buf);
                 }
+
+                // 0x14: the number of the link, until the server named the new session (0x32)
+                if (link.act) ws.send(new Uint8Array([0x14, ...new TextEncoder().encode(link.act)]));
             };
 
             ws.onclose = () => {
@@ -1752,6 +1801,7 @@
                 const reason = bytes.length >= 2 ? bytes[1] : 0; // missing byte → 0 (backward compat)
                 if (reason === 0) {
                     // Takeover: terminal state
+                    tabToken = null;
                     setUiState('TAKEN_OVER', 'Taken over');
                     if (currentSocket) { currentSocket = null; }
                     currentSocket = null;
@@ -1759,6 +1809,7 @@
                 } else if (reason === 1) {
                     // Idle: silent resurrection
                     sessionStorage.removeItem('oxiterm_session_token');
+                    tabToken = null;
                     setUiState('IDLE', 'Idle');
                     if (currentSocket) currentSocket.close();
                     currentSocket = null;
@@ -1935,18 +1986,16 @@
                 const url = new URL(window.location);
                 if (url.searchParams.get('page') !== pagePath) {
                     const newUrl = `${window.location.protocol}//${window.location.host}${window.location.pathname}?page=${encodeURIComponent(pagePath)}${localMode ? '&local=1' : guiMode ? '&gui=1' : ''}`;
-                    window.history.pushState({ page: pagePath }, '', newUrl);
+                    window.history.pushState({ ...TAB_ENTRY, page: pagePath }, '', newUrl);
                 }
                 return;
             }
 
             // ── 0x32 token ────────────────────────────────────────────────────
             if (bytes[0] === 0x32) {
-                const token = new TextDecoder().decode(bytes.subarray(1));
-                sessionStorage.setItem('oxiterm_session_token', token);
-                const url = new URL(window.location);
-                url.searchParams.delete('session');
-                window.history.replaceState({}, '', url);
+                tabToken = new TextDecoder().decode(bytes.subarray(1));
+                sessionStorage.setItem('oxiterm_session_token', tabToken);
+                link.act = null;
                 return;
             }
 
@@ -2660,6 +2709,7 @@
             // 2.2/R4: DPR change listener (zoom changes DPR without resize event)
             watchDpr();
 
+            if (!localIdx) tabClaim = claimStoredToken();
             await connect();
         }
 

@@ -194,11 +194,12 @@ You can switch entire screens by pointing to a `.thtml` file in the `event-htmx`
 
 When running OxiTerm applications over WebSockets (via browser clients), the platform provides robust connection and session persistence features:
 
-* **Session Reattachment:** OxiTerm sessions persist on the server even if the network connection drops. Reconnecting to a session is done automatically by presenting the session token in the connection URL (`?session=<token>`).
-* **Clean URLs:** Upon connection, OxiTerm extracts the `session` token, saves it to the browser's `sessionStorage`, and removes it from the address bar. The visible URL will only contain page parameters (e.g. `?page=settings.thtml`), preventing session tokens from being accidentally shared or leaked when copying URLs.
+* **Session Reattachment:** OxiTerm sessions persist on the server even if the network connection drops. The browser client resumes its session by sending the session token in the first message of the new connection. An address never carries the token: `session` in the address of the page or of `/ws` is ignored.
+* **One tab, one session:** The token is kept in the tab's `sessionStorage`. A reload, "back" or a restored tab comes back to its session; a new tab, a duplicated tab, a link or a typed address starts a new one and leaves the sessions of other tabs alone. The visible URL only contains page parameters (e.g. `?page=settings.thtml`), so copying it shares no session.
+* **A number for the App Server:** `?act=123456` (exactly six digits, given once; anything else is ignored) is removed from the address and handed to the App Server once, as the event `opened` (see [app-server-guide.md](app-server-guide.md)).
 * **Auto-Reconnection:** If the WebSocket connection is temporarily lost, the client attempts to reconnect using an exponential backoff algorithm capped at 8 seconds.
-* **Connection Takeover:** If a session token is loaded in a new tab or browser window, the new connection takes over the session. The old connection is notified via a `0xFF` byte and closed automatically, immediately disabling its reconnection loop to prevent loop-fighting over the socket channel.
-* **Reattach Page Sync:** Reattaching to a session with a different `page` parameter (e.g., opening a shared link like `?page=other.thtml`) will navigate the session to that new page.
+* **Connection Takeover:** If a second connection resumes a session that is still connected (for example a tab whose old connection has not timed out yet), the new connection takes over the session. The old connection is notified via a `0xFF` byte and closed automatically, immediately disabling its reconnection loop to prevent loop-fighting over the socket channel.
+* **Reattach Page Sync:** If a tab resumes its session while its address names another page than the session shows, the session navigates to the page of the address.
 
 ---
 
@@ -291,7 +292,10 @@ upgrade gets `403`.
 - The origin check does not stop DNS rebinding (a rebound page has a matching `Host`). On
   loopback or a LAN address, also set `OXITERM_ALLOWED_HOSTS`.
 
-A reattach token (`?session=` on `/ws`, kept by the browser in `sessionStorage`) only resumes a
+A reattach token (the first message on `/ws`, kept by the browser in `sessionStorage`) only resumes a
 web session for the same identity that opened it (same user name and authentication method); any
 other caller gets a new session. SSH sessions are never resumed over `/ws`.
+
+The page (`/`) cannot be shown in a frame, and a page that opened it keeps no handle to its window
+(`Cross-Origin-Opener-Policy: same-origin`; browsers apply it on `https://` and on loopback only).
 

@@ -61,6 +61,17 @@ On every `event-htmx` event, OxiTerm sends an asynchronous HTTP POST to the URL 
 | `auth_method` | string \| null | Optional. How the session authenticated (e.g. the SSH/identity method), when known. |
 | `app_token` | string \| null | Optional. Permanent application session token presented by the web client via APC on connection. |
 
+#### The `opened` event
+
+If the page was opened with a number in its address (`?act=123456`, exactly six digits), OxiTerm sends
+one extra event at the start of that session, before the user did anything:
+```json
+{ "action": "opened", "state": { "act": "123456" }, "session_id": 42, "username": "guest", "auth_method": "Guest" }
+```
+`state` also holds the keys the start page binds, as in every event. Anybody can write such an address,
+so treat the number as input to look up, never as a permission: show what it stands for and let the user
+decide. Without a valid number no `opened` event is sent. The answer is a State Patch as for any action.
+
 #### State Patch Response (App Server → OxiTerm)
 
 If the App Server returns `200 OK` with a JSON object, OxiTerm applies it as a **state patch** to the session. For no state change, return `204 No Content` (or `200 OK` with an empty body).
