@@ -46,6 +46,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+    # The runner image leaves ~14 GB free; the workspace plus the wasm32 test build filled it
+    # (rust-lld died with SIGBUS while writing its mmapped output, runs of 2026-12-31).
+    # Drop preinstalled toolchains this job never uses and show the space.
+    - name: Free disk space
+      run: |
+        df -h / | tail -1
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /usr/share/swift /opt/hostedtoolcache/CodeQL
+        df -h / | tail -1
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
     # oxiterm-server embeds the web client bundle with include_bytes!, and the bundle is
     # generated (gitignored), so it must be built before the workspace.
@@ -80,6 +88,8 @@ jobs:
       uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2
       with:
         tool: wasmtime@51.0.0
+    - name: Disk before the wasm32 tests
+      run: df -h / | tail -1
     - name: Text pipeline determinism on wasm32 (wasmtime)
       env:
         CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime --dir=.
